@@ -266,7 +266,7 @@ Built with Python, Streamlit, and SQLite or Postgres (Supabase). Matching, booki
 - Pronunciation hints are guesses from speech recognition text, not a pronunciation score.
 - Browser alerts work only while the app is open. The calendar alert works even when it is closed. Email alerts are not included yet.
 - Without the `[database]` setting, data can be lost when the hosting server restarts.
-- The Postgres storage was tested on a local Postgres 16 server, including simultaneous requests and an outage, but not yet on Supabase itself.
+- On Supabase, booking, chat, video and keeping a meetup across an app restart were checked with sample partners. Real student matching, simultaneous requests and an outage were tested only on a local Postgres 16 server.
 - A few universities use other domains and are not covered.
 - Translations and talk cards have not been checked by native speakers.
 
@@ -340,7 +340,7 @@ AI 기능은 Anthropic API 키를 Secrets의 `[ai]`에 넣었을 때만 켜지�
 - PIN은 해시로만 저장하고, 학교 메일 주소는 저장하지 않습니다. 인증한 뒤 프로필을 저장하면 메일 도메인과 주소를 알아볼 수 없게 바꾼 값을 저장해 중복 참여, 차단, 신고 확인에 씁니다. PIN을 5번 틀리면 15분 동안 잠깁니다.
 - `sid`가 든 주소를 공유하면 그 약속을 다른 사람이 보고 취소할 수 있습니다.
 - `[database]` 설정이 없으면 서버가 다시 시작될 때 저장한 데이터가 지워질 수 있습니다. 설정하면 Supabase 데이터베이스에 저장합니다.
-- Supabase 연결 코드는 이 컴퓨터의 Postgres 16으로 시험했고, 실제 Supabase에서는 아직 시험하지 못했습니다. 무료 요금제는 일주일 동안 쓰지 않으면 멈추고 백업이 없습니다.
+- 실제 Supabase에서는 예시 상대로 예약, 채팅, 화상, 앱 재시작 뒤 약속 유지를 확인했습니다. 실제 학생 매칭, 동시 요청, 연결 끊김은 이 컴퓨터의 Postgres 16으로만 시험했습니다. 무료 요금제는 일주일 동안 쓰지 않으면 멈추고 백업이 없습니다.
 - 실제 학생 매칭은 브라우저 두 개와 가짜 메일 발송으로 시험했고, 실제 학생과 실제 인증 메일로는 아직 시험하지 못했습니다.
 - 학교 이름은 본인이 적은 것이며 메일 도메인만 확인합니다. 두 학교가 자매대학인지는 확인하지 않습니다. 메일 인증이 신원이나 나이를 증명하지는 않습니다.
 - 새 신청은 앱 안에서만 알려 주고, 신고를 검토하는 운영자 화면은 아직 없습니다.

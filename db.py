@@ -245,8 +245,10 @@ def enter_room(token, sid, now=None):
                 "UPDATE appointments SET guest=?, guest_seen=? WHERE id=? AND (guest IS NULL OR guest=? OR guest_seen < ?)",
                 (sid, now, r["id"], sid, now - SEAT_SECONDS),
             )
-        guest = con.execute("SELECT guest FROM appointments WHERE id=?", (r["id"],)).fetchone()["guest"]
-        return ("guest" if guest == sid else "full"), appt
+        seat = con.execute("SELECT guest FROM appointments WHERE id=?", (r["id"],)).fetchone()
+        if not seat:  # 읽는 사이에 상대가 약속을 취소했다
+            return None, None
+        return ("guest" if seat["guest"] == sid else "full"), appt
 
 
 def reset_room(sid, appt_id):

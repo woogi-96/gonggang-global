@@ -428,6 +428,33 @@ class AiHelp(unittest.TestCase):
         self.assertEqual((db.members(self.appt), db.get_review(self.appt, "host")), ({}, None))
 
 
+class RoomRace(unittest.TestCase):
+    def test_cancelled_while_guest_enters(self):
+        """방을 읽는 사이에 약속이 취소돼도 오류 없이 '없는 방'으로 답한다."""
+        class Vanishing:
+            def __init__(self):
+                self.reads = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *error):
+                return False
+
+            def close(self):
+                pass
+
+            def execute(self, sql, args=()):
+                return self
+
+            def fetchone(self):
+                self.reads += 1
+                return {"id": 1, "sid": "h", "peer": None, "guest": None, "guest_seen": 0, "start_utc": "2027-01-01T00:00:00+00:00"} if self.reads == 1 else None
+
+        with patch("db._connect", Vanishing):
+            self.assertEqual(db.enter_room("token", "g"), (None, None))
+
+
 class Database(unittest.TestCase):
     """연결 정보 다루기. 실제 서버 없이 확인한다."""
 
