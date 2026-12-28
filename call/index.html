@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<!-- 1:1 화상 통화 부품. 영상과 소리는 서버를 거치지 않고 두 브라우저가 WebRTC로 직접 주고받는다.
+     연결에 필요한 정보(SDP)만 Streamlit을 통해 상대에게 전한다.
+     두 사람이 모두 동의하면 내 마이크의 말을 브라우저의 음성 인식으로 글자로 바꿔 함께 보낸다.
+     [생성형 AI 사용 공개] 이 파일의 코드는 생성형 AI(Anthropic Claude, Claude Code)로 작성했다. -->
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;font-family:"Apple SD Gothic Neo","Noto Sans KR","Hiragino Sans","PingFang SC",system-ui,sans-serif;color:#1A2B4A}
+#stage{position:relative;height:380px;border-radius:16px;overflow:hidden;background:#1A2B4A}
+#remote{width:100%;height:100%;object-fit:contain}
+#local{position:absolute;right:12px;bottom:12px;width:26%;max-width:190px;aspect-ratio:4/3;object-fit:cover;border-radius:12px;border:2px solid #fff;background:#33476B;transform:scaleX(-1)}
+#msg{position:absolute;left:12px;top:12px;max-width:calc(100% - 24px);background:rgba(255,255,255,.92);border-radius:10px;padding:8px 13px;font-size:14px;font-weight:600}
+#cap{font-size:13px;color:#5B6B85;text-align:center;padding-top:10px}
+#bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding-top:12px}
+button{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid #CFE3F1;background:#fff;color:#1A2B4A;font-size:14.5px;font-weight:600;font-family:inherit;cursor:pointer}
+button.main{background:linear-gradient(90deg,#1E9FE8,#1FA98A);border:0;color:#fff}button.end{background:#D9364B;border:0;color:#fff}
+button:focus-visible{outline:3px solid rgba(41,182,246,.5);outline-offset:2px}[hidden]{display:none!important}
+</style></head><body>
+<div id="stage"><video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted hidden></video><div id="msg" role="status"></div></div>
+<div id="bar"><button id="start" class="main"></button><button id="mic" hidden></button><button id="cam" hidden></button><button id="end" class="end" hidden></button></div>
+<div id="cap" role="status" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const post = m => parent.postMessage({isStreamlitMessage: true, ...m}, "*");
+let last = {}, said = [], rec = null, recLang = "", noRec = false;
+const push = () => post({type: "streamlit:setComponentValue", value: {...last, said}, dataType: "json"});
+const send = v => { last = {cid, ...v}; push(); };
+let args = null, cid = null, stream = null, pc = null, peer = null, handled = null, status = "idle";
+
+function draw() {
+  if (!args) return;
+  const t = args.text, on = k => stream && stream["get" + k + "Tracks"]().some(x => x.enabled);
+  $("msg").textContent = t[status];
+  $("msg").hidden = status === "live";
+  $("start").textContent = t.start; $("end").textContent = t.end;
+  $("mic").textContent = on("Audio") ? t.mic_off : t.mic_on;
+  $("cam").textContent = on("Video") ? t.cam_off : t.cam_on;
+  $("start").hidden = !!stream;
+  for (const k of ["mic", "cam", "end", "local"]) $(k).hidden = !stream;
+  listen(on("Audio"));
+  $("cap").hidden = !args.speech || !(rec || noRec);
+  $("cap").textContent = noRec ? t.cap_no : t.cap_on;
+  post({type: "streamlit:setFrameHeight", height: document.body.scrollHeight + 4});
+}
+// 통화 중이고, 마이크가 켜져 있고, 두 사람이 동의했을 때만 듣는다.
+function listen(mic) {
+  const want = status === "live" && mic && !noRec ? args.speech || "" : "";
+  if (want === recLang) return;
+  recLang = want;
+  if (rec) { const old = rec; rec = null; old.onend = null; old.stop(); }
+  if (!want) return;
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!R) { noRec = true; recLang = ""; return; }
+  const me = rec = new R();
+  me.lang = want; me.continuous = true; me.interimResults = false;
+  me.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const text = e.results[i].isFinal ? e.results[i][0].transcript.trim() : "";
+      if (text) said = [...said, {id: Math.max(Date.now(), said.length ? said[said.length - 1].id + 1 : 0), text}].slice(-20);
+    }
+    push();
+  };
+  me.onerror = e => { if (["not-allowed", "service-not-allowed", "language-not-supported", "audio-capture"].includes(e.error)) noRec = true; };
+  // 브라우저는 조용하면 듣기를 멈춘다. 통화 중이면 다시 시작한다.
+  me.onend = () => {
+    if (me !== rec) return;
+    if (noRec) { rec = null; recLang = ""; return draw(); }
+    setTimeout(() => { if (me === rec) try { me.start(); } catch (e) {} }, 300);
+  };
+  me.start();
+}
+const set = s => { status = s; draw(); };
+
+function connect() {
+  if (pc) pc.close();
+  const me = pc = new RTCPeerConnection({iceServers: args.ice});
+  stream.getTracks().forEach(x => me.addTrack(x, stream));
+  me.ontrack = e => { if (me === pc) $("remote").srcObject = e.streams[0]; };
+  me.onconnectionstatechange = () => {
+    if (me !== pc) return;
+    if (me.connectionState === "connected") set("live");
+    if (me.connectionState === "disconnected") set("connecting");
+    if (me.connectionState === "failed") set("failed");
+  };
+  set("connecting");
+  return me;
+}
+// 연결 후보를 모두 모은 뒤 한 번에 보낸다. 오래 걸리면 모인 만큼만 보낸다.
+const gathered = me => new Promise(done => {
+  if (me.iceGatheringState === "complete") return done();
+  me.addEventListener("icegatheringstatechange", () => me.iceGatheringState === "complete" && done());
+  setTimeout(done, 4000);
+});
+
+async function step() {
+  const r = args && args.remote;
+  if (!stream || !r || !r.cid) return;
+  if (r.bye) {
+    if (peer === r.cid) { peer = null; if (pc) pc.close(); pc = null; $("remote").srcObject = null; set("left"); }
+    return;
+  }
+  try {
+    if (args.role === "host") {
+      if (r.cid !== peer) {
+        peer = r.cid;
+        const me = connect();
+        await me.setLocalDescription(await me.createOffer());
+        await gathered(me);
+        if (me === pc) send({to: peer, sdp: me.localDescription.sdp});
+      } else if (r.to === cid && r.sdp && r.sdp !== handled && pc && pc.signalingState === "have-local-offer") {
+        handled = r.sdp;
+        await pc.setRemoteDescription({type: "answer", sdp: r.sdp});
+      }
+    } else if (r.to === cid && r.sdp && r.sdp !== handled) {
+      handled = r.sdp; peer = r.cid;
+      const me = connect();
+      await me.setRemoteDescription({type: "offer", sdp: r.sdp});
+      await me.setLocalDescription(await me.createAnswer());
+      await gathered(me);
+      if (me === pc) send({to: peer, sdp: me.localDescription.sdp});
+    }
+  } catch (e) { console.warn("call:", e.name); set("failed"); }
+}
+
+$("start").onclick = async () => {
+  try {
+    if (!navigator.mediaDevices) throw new Error("unsupported");
+    stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480}, audio: true});
+  } catch (e) { return set(e.name === "NotAllowedError" ? "denied" : "nocam"); }
+  cid = crypto.randomUUID(); peer = handled = null;
+  $("local").srcObject = stream;
+  set("waiting"); send({}); step();
+};
+function stop() {
+  if (!stream) return;
+  send({bye: true});
+  stream.getTracks().forEach(x => x.stop());
+  if (pc) pc.close();
+  stream = pc = peer = null; set("idle"); $("remote").srcObject = $("local").srcObject = null;
+}
+$("end").onclick = stop;
+const toggle = k => () => { stream["get" + k + "Tracks"]().forEach(x => x.enabled = !x.enabled); draw(); };
+$("mic").onclick = toggle("Audio"); $("cam").onclick = toggle("Video");
+addEventListener("pagehide", stop);
+addEventListener("message", e => {
+  if (e.source !== parent || e.data.type !== "streamlit:render") return;
+  args = e.data.args; draw(); step();
+});
+post({type: "streamlit:componentReady", apiVersion: 1});
+</script></body></html>
