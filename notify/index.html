@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!-- 브라우저 알림 부품. 앱이 열려 있는 동안 약속 5분 전에 알림을 띄운다.
+     [생성형 AI 사용 공개] 이 파일의 코드는 생성형 AI(Anthropic Claude, Claude Code)로 작성했다. -->
+<html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:"Apple SD Gothic Neo","Noto Sans KR","Hiragino Sans","PingFang SC",system-ui,sans-serif}
+button{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid #A6E2EE;background:#fff;color:#0277BD;font-size:14.5px;font-weight:600;font-family:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid rgba(41,182,246,.5);outline-offset:-3px}p{margin:0;font-size:14px;color:#56657B;line-height:44px}[hidden]{display:none}
+</style></head><body><button id="b" hidden></button><p id="p" hidden></p><script>
+const post = m => parent.postMessage({isStreamlitMessage: true, ...m}, "*");
+const b = document.getElementById("b"), p = document.getElementById("p"), can = "Notification" in window;
+let args = null;
+function draw() {
+  if (!args) return;
+  const state = can ? Notification.permission : "denied";
+  b.hidden = !(args.show && state === "default"); b.textContent = args.text.on;
+  p.hidden = !(args.show && state !== "default"); p.textContent = state === "granted" ? args.text.ready : args.text.blocked;
+  post({type: "streamlit:setFrameHeight", height: args.show ? 50 : 0});
+}
+function check() {
+  if (!args || !can || Notification.permission !== "granted") return;
+  for (const a of args.items) {
+    const left = a.start - Date.now(), key = "gg-" + a.id;
+    if (left > args.lead || left < -60000) continue;
+    try {
+      if (localStorage.getItem(key)) continue;
+      new Notification(a.title, {body: a.body, tag: key}).onclick = () => { parent.focus(); };
+      localStorage.setItem(key, "1");
+    } catch (e) { console.warn("notify:", e.name); }
+  }
+}
+b.onclick = async () => { await Notification.requestPermission(); draw(); check(); };
+setInterval(check, 5000);
+addEventListener("message", e => {
+  if (e.source !== parent || e.data.type !== "streamlit:render") return;
+  args = e.data.args; draw(); check();
+});
+post({type: "streamlit:componentReady", apiVersion: 1});
+</script></body></html>
