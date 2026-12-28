@@ -4,6 +4,7 @@
 사용자가 동의하고 '프로필 저장'을 누를 때만 저장: 닉네임, PIN 해시, 프로필.
 방에서 대화할 때만 저장: 채팅 글과 표시 이름, 언어, AI 도움 동의 여부, 화상 연결에 필요한 정보.
 두 사람이 모두 AI 도움에 동의했을 때만 저장: 화상에서 한 말의 글자 기록, 번역과 복습 내용.
+학생 매칭에 참여할 때만 저장: 학교 메일의 도메인, 메일 주소를 되돌릴 수 없게 바꾼 값(중복 참여·차단·신고 확인용), 신청 기록.
 저장하지 않는 것: 이메일 주소, PIN 원문, 화상의 영상과 소리.
 
 [생성형 AI 사용 공개] 코드와 가상 예시 인물은 생성형 AI(Anthropic Claude)로 만들었다.
@@ -18,6 +19,8 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from matching import ZONES
+
 SLOT = timedelta(minutes=30)
 KEEP_DAYS = 180  # 이 기간 동안 쓰지 않은 프로필은 지운다
 MAX_FAILS, LOCK_SECONDS = 5, 15 * 60
@@ -25,7 +28,10 @@ MODES = ["chat", "video"]
 CHAT_HOURS = 24  # 약속이 끝나고 이만큼 지난 대화는 지운다
 SEAT_SECONDS = 60  # 손님이 이만큼 접속하지 않으면 자리를 비운 것으로 본다
 MAX_MESSAGES, MAX_TEXT, MAX_SIGNAL = 600, 500, 60_000
-SCHEMA = 4  # 표 구조를 바꾸면 올린다. 앱이 init()을 다시 실행한다.
+SCHEMA = 5  # 표 구조를 바꾸면 올린다. 앱이 init()을 다시 실행한다.
+MAX_PENDING = 5  # 답을 기다리는 신청은 한 사람이 이만큼만 보낼 수 있다
+HIDE_REPORTS = 3  # 서로 다른 학생 이만큼이 신고하면 매칭에서 뺀다
+REASONS = ["rude", "fake", "spam", "other"]
 DB_PATH = Path(__file__).with_name("gonggang.db")
 
 # 모두 가상 인물·가상 대학. 시간은 상대방 현지 시각이고 요일은 0=월요일이다.
@@ -83,6 +89,22 @@ def init():
             "CREATE TABLE IF NOT EXISTS profiles (nick TEXT PRIMARY KEY, salt BLOB NOT NULL, pin BLOB NOT NULL, sid TEXT NOT NULL UNIQUE,"
             " data TEXT NOT NULL, fails INTEGER NOT NULL DEFAULT 0, locked_until REAL NOT NULL DEFAULT 0, used REAL NOT NULL)"
         )
+        if "pub" not in [r["name"] for r in con.execute("PRAGMA table_info(profiles)")]:
+            # sid는 본인 확인에 쓰므로 남에게 보이지 않는다. 다른 학생에게는 pub만 쓴다.
+            for col in ("pub TEXT", "mail TEXT", "domain TEXT", "listed INTEGER NOT NULL DEFAULT 0"):
+                con.execute(f"ALTER TABLE profiles ADD COLUMN {col}")
+            for r in con.execute("SELECT nick FROM profiles").fetchall():
+                con.execute("UPDATE profiles SET pub=? WHERE nick=?", (secrets.token_hex(8), r["nick"]))
+        if "peer" not in [r["name"] for r in con.execute("PRAGMA table_info(appointments)")]:
+            con.execute("ALTER TABLE appointments ADD COLUMN peer TEXT")
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, receiver TEXT NOT NULL,"
+            " start_utc TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', closed_by TEXT, appt INTEGER)"
+        )
+        con.execute("CREATE TABLE IF NOT EXISTS blocks (owner TEXT, target TEXT, at REAL NOT NULL, PRIMARY KEY (owner, target))")
+        con.execute("CREATE TABLE IF NOT EXISTS reports (owner TEXT, target TEXT, reason TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (owner, target))")
+        con.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB NOT NULL)")
+        con.execute("INSERT OR IGNORE INTO meta VALUES ('mail_key', ?)", (secrets.token_bytes(32),))
         con.executemany(
             "INSERT OR REPLACE INTO partners VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [tuple(json.dumps(v) if isinstance(v, list) else v for v in p) for p in PARTNERS],
@@ -98,12 +120,19 @@ def partners():
     return sorted((r for r in rows if r["id"] in order), key=lambda r: order.index(r["id"]))
 
 
+def _busy(con, sid):
+    return [datetime.fromisoformat(r["start_utc"]) for r in con.execute("SELECT start_utc FROM appointments WHERE sid=? OR peer=?", (sid, sid))]
+
+
+def _clash(con, sid, start):
+    return any(abs(b - start) < SLOT for b in _busy(con, sid))
+
+
 def add_appointment(sid, partner_id, start_utc, mode="chat"):
     """이미 있는 약속과 조금이라도 겹치면 False. 확인과 저장을 한 트랜잭션에서 처리한다."""
     with closing(_connect()) as con, con:
         con.execute("BEGIN IMMEDIATE")
-        booked = con.execute("SELECT start_utc FROM appointments WHERE sid=?", (sid,)).fetchall()
-        if any(abs(datetime.fromisoformat(r["start_utc"]) - start_utc) < SLOT for r in booked):
+        if _clash(con, sid, start_utc):
             return False
         con.execute(
             "INSERT INTO appointments (sid, partner_id, start_utc, mode, room) VALUES (?,?,?,?,?)",
@@ -114,13 +143,14 @@ def add_appointment(sid, partner_id, start_utc, mode="chat"):
 
 def appointments(sid):
     with closing(_connect()) as con:
-        rows = con.execute("SELECT * FROM appointments WHERE sid=? ORDER BY start_utc", (sid,)).fetchall()
+        rows = con.execute("SELECT * FROM appointments WHERE sid=? OR peer=? ORDER BY start_utc", (sid, sid)).fetchall()
     return [{**dict(r), "start": datetime.fromisoformat(r["start_utc"])} for r in rows]
 
 
 def cancel_appointment(sid, appt_id):
     with closing(_connect()) as con, con:
-        con.execute("DELETE FROM appointments WHERE id=? AND sid=?", (appt_id, sid))
+        if con.execute("DELETE FROM appointments WHERE id=? AND (sid=? OR peer=?)", (appt_id, sid, sid)).rowcount:
+            con.execute("UPDATE requests SET status='cancelled', closed_by=? WHERE appt=?", (sid, appt_id))
         _sweep(con)
 
 
@@ -138,7 +168,7 @@ def upcoming(sid):
     """아직 끝나지 않은 내 약속. 초대받아 들어간 방도 포함한다."""
     limit = (datetime.now(timezone.utc) - SLOT).isoformat()
     with closing(_connect()) as con:
-        rows = con.execute("SELECT * FROM appointments WHERE (sid=? OR guest=?) AND start_utc > ? ORDER BY start_utc", (sid, sid, limit)).fetchall()
+        rows = con.execute("SELECT * FROM appointments WHERE (sid=? OR guest=? OR peer=?) AND start_utc > ? ORDER BY start_utc", (sid, sid, sid, limit)).fetchall()
     return [{**dict(r), "start": datetime.fromisoformat(r["start_utc"])} for r in rows]
 
 
@@ -152,6 +182,8 @@ def enter_room(token, sid, now=None):
         appt = {**dict(r), "start": datetime.fromisoformat(r["start_utc"])}
         if sid == r["sid"]:
             return "host", appt
+        if r["peer"]:  # 매칭으로 잡은 약속에는 정해진 두 사람만 들어온다
+            return ("guest" if sid == r["peer"] else "full"), appt
         # 초대 링크를 나중에 다시 열어도 들어올 수 있게, 자리를 비운 손님의 자리는 넘겨준다.
         if r["guest"] != sid or now - r["guest_seen"] > 10:
             con.execute(
@@ -166,7 +198,7 @@ def reset_room(sid, appt_id):
     """초대 링크를 새로 만든다. 이전 링크와 대화는 사라진다."""
     token = secrets.token_hex(16)
     with closing(_connect()) as con, con:
-        if not con.execute("UPDATE appointments SET room=?, guest=NULL WHERE id=? AND sid=?", (token, appt_id, sid)).rowcount:
+        if not con.execute("UPDATE appointments SET room=?, guest=NULL WHERE id=? AND sid=? AND peer IS NULL", (token, appt_id, sid)).rowcount:
             return None
         for table in ROOM_TABLES:
             con.execute(f"DELETE FROM {table} WHERE appt=?", (appt_id,))
@@ -258,9 +290,22 @@ def _key(nick):
 
 def _purge(con, now):
     old = [(r["sid"],) for r in con.execute("SELECT sid FROM profiles WHERE used < ?", (now - KEEP_DAYS * 86400,))]
-    con.executemany("DELETE FROM appointments WHERE sid=?", old)
-    con.executemany("DELETE FROM profiles WHERE sid=?", old)
+    for (sid,) in old:
+        _remove(con, sid)
+    con.execute("DELETE FROM reports WHERE at < ?", (now - KEEP_DAYS * 86400,))
+    con.execute(
+        "DELETE FROM blocks WHERE at < ? AND NOT (owner IN (SELECT mail FROM profiles WHERE mail IS NOT NULL)"
+        " AND target IN (SELECT mail FROM profiles WHERE mail IS NOT NULL))", (now - KEEP_DAYS * 86400,),
+    )
+    con.execute("DELETE FROM requests WHERE start_utc < ?", (datetime.fromtimestamp(now - 86400, timezone.utc).isoformat(),))
     _sweep(con)
+
+
+def _remove(con, sid):
+    """프로필과 약속을 지운다. 상대에게는 취소로 보인다."""
+    _close(con, sid)
+    con.execute("DELETE FROM appointments WHERE sid=? OR peer=?", (sid, sid))
+    con.execute("DELETE FROM profiles WHERE sid=?", (sid,))
 
 
 def create_profile(nick, pin, sid, data, now=None):
@@ -275,8 +320,8 @@ def create_profile(nick, pin, sid, data, now=None):
         if con.execute("SELECT 1 FROM profiles WHERE sid=?", (sid,)).fetchone():
             sid = secrets.token_hex(16)  # 다른 프로필의 약속 목록과 섞이지 않게 한다
         con.execute(
-            "INSERT INTO profiles (nick, salt, pin, sid, data, used) VALUES (?,?,?,?,?,?)",
-            (_key(nick), salt, digest, sid, json.dumps(data), now),
+            "INSERT INTO profiles (nick, salt, pin, sid, data, used, pub) VALUES (?,?,?,?,?,?,?)",
+            (_key(nick), salt, digest, sid, json.dumps(data), now, secrets.token_hex(8)),
         )
     return sid
 
@@ -312,6 +357,190 @@ def update_profile(nick, data):
 def delete_profile(nick):
     """프로필과 그 약속을 함께 지운다."""
     with closing(_connect()) as con, con:
-        con.execute("DELETE FROM appointments WHERE sid=(SELECT sid FROM profiles WHERE nick=?)", (_key(nick),))
-        con.execute("DELETE FROM profiles WHERE nick=?", (_key(nick),))
+        r = con.execute("SELECT sid FROM profiles WHERE nick=?", (_key(nick),)).fetchone()
+        if r:
+            _remove(con, r["sid"])
         _sweep(con)
+
+
+# ---------- 실제 학생 매칭 ----------
+# 차단과 신고는 메일을 바꾼 값으로 기록한다. 프로필을 지우고 다시 만들어도 풀리지 않는다.
+def mail_id(email):
+    """메일 주소를 되돌릴 수 없는 값으로 바꾼다. 같은 사람이면 '+별칭'을 붙여도 같은 값이 나온다."""
+    user, _, domain = email.strip().lower().partition("@")
+    with closing(_connect()) as con:
+        key = con.execute("SELECT v FROM meta WHERE k='mail_key'").fetchone()["v"]
+    return hmac.new(key, f"{user.split('+')[0]}@{domain}".encode(), hashlib.sha256).hexdigest()
+
+
+def set_mail(sid, mail, domain):
+    """메일 인증을 마친 프로필에 표시한다. 다른 메일로 바꾸면 매칭 참여는 다시 골라야 한다."""
+    with closing(_connect()) as con, con:
+        r = con.execute("SELECT mail, data FROM profiles WHERE sid=?", (sid,)).fetchone()
+        if not r:
+            return
+        if r["mail"] != mail:
+            _unlist(con, sid)
+        data = json.dumps({**json.loads(r["data"]), "verified": "mail"})
+        con.execute("UPDATE profiles SET mail=?, domain=?, data=? WHERE sid=?", (mail, domain, data, sid))
+
+
+def _student(r):
+    """다른 학생에게 보여도 되는 항목만 담는다. sid와 mail은 넣지 않는다."""
+    d = json.loads(r["data"])
+    country = d.get("country", "kr")
+    return {
+        "id": r["pub"], "real": True, "name": d.get("name") or r["nick"], "school": d["school"], "domain": r["domain"] or "", "country": country,
+        "tz": ZONES[country], **{k: d[k] for k in ("interests", "level", "days", "start", "end")}, "avatar": int(r["pub"][:4], 16) % len(PARTNERS),
+    }
+
+
+def account(sid):
+    """내 매칭 상태: 메일 인증을 마쳤는지, 참여 중인지, 신고로 멈췄는지."""
+    with closing(_connect()) as con:
+        r = con.execute("SELECT mail, listed FROM profiles WHERE sid=?", (sid,)).fetchone()
+        return {"mail": bool(r and r["mail"]), "listed": bool(r and r["listed"]), "stopped": bool(r and r["mail"] and _stopped(con, r["mail"]))}
+
+
+def student(sid):
+    with closing(_connect()) as con:
+        r = con.execute("SELECT * FROM profiles WHERE sid=?", (sid,)).fetchone()
+    return _student(r) if r else None
+
+
+def _stopped(con, mail):
+    return con.execute("SELECT COUNT(*) FROM reports WHERE target=?", (mail,)).fetchone()[0] >= HIDE_REPORTS
+
+
+def _close(con, sid, other=None):
+    """기다리는 신청과 아직 남은 매칭 약속을 취소로 바꾼다. other가 있으면 그 사람과의 것만."""
+    who, args = "(sender=? OR receiver=?)", [sid, sid]
+    if other:
+        who, args = "((sender=? AND receiver=?) OR (sender=? AND receiver=?))", [sid, other, other, sid]
+    con.execute(f"DELETE FROM appointments WHERE id IN (SELECT appt FROM requests WHERE status='accepted' AND {who})", args)
+    con.execute(f"UPDATE requests SET status='cancelled', closed_by=? WHERE status IN ('pending', 'accepted') AND {who}", [sid, *args])
+    _sweep(con)
+
+
+def _unlist(con, sid):
+    con.execute("UPDATE profiles SET listed=0 WHERE sid=?", (sid,))
+    con.execute("UPDATE requests SET status='cancelled', closed_by=? WHERE status='pending' AND (sender=? OR receiver=?)", (sid, sid, sid))
+
+
+def set_listed(sid, on):
+    """매칭 참여를 켜거나 끈다. 메일 인증을 하지 않았거나 신고로 멈춘 사람은 켤 수 없다."""
+    with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if not on:
+            _unlist(con, sid)
+            return True
+        r = con.execute("SELECT mail FROM profiles WHERE sid=?", (sid,)).fetchone()
+        if not r or not r["mail"] or _stopped(con, r["mail"]):
+            return False
+        # 한 사람은 프로필 하나로만 참여한다. PIN을 잊고 새로 만든 경우 예전 것은 내린다.
+        for old in con.execute("SELECT sid FROM profiles WHERE mail=? AND listed=1 AND sid!=?", (r["mail"], sid)).fetchall():
+            _unlist(con, old["sid"])
+        con.execute("UPDATE profiles SET listed=1 WHERE sid=?", (sid,))
+        return True
+
+
+def _visible(con, sid):
+    """나에게 보이는 학생들. 나도 참여 중이어야 하고, 어느 쪽이든 차단했으면 서로 보이지 않는다."""
+    me = con.execute("SELECT mail FROM profiles WHERE sid=? AND listed=1", (sid,)).fetchone()
+    if not me:
+        return []
+    return con.execute(
+        "SELECT * FROM profiles WHERE listed=1 AND sid!=? AND mail NOT IN (SELECT target FROM blocks WHERE owner=?)"
+        " AND mail NOT IN (SELECT owner FROM blocks WHERE target=?)", (sid, me["mail"], me["mail"]),
+    ).fetchall()
+
+
+def students(sid):
+    with closing(_connect()) as con:
+        return [{**_student(r), "busy": _busy(con, r["sid"])} for r in _visible(con, sid)]
+
+
+def send_request(sid, pub, start, mode, now=None):
+    """'sent', 'gone', 'past', 'conflict', 'dup', 'limit' 중 하나."""
+    now = now or datetime.now(timezone.utc)
+    with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        them = next((r["sid"] for r in _visible(con, sid) if r["pub"] == pub), None)
+        if not them:
+            return "gone"
+        if start <= now:
+            return "past"
+        if _clash(con, sid, start) or _clash(con, them, start):
+            return "conflict"
+        # 거절한 사람에게 같은 때 다시 조르지 못하게, 거절된 신청도 그 시각이 지날 때까지 센다.
+        if con.execute(
+            "SELECT 1 FROM requests WHERE start_utc > ? AND ((sender=? AND receiver=? AND status IN ('pending', 'declined'))"
+            " OR (sender=? AND receiver=? AND status='pending'))", (now.isoformat(), sid, them, them, sid),
+        ).fetchone():
+            return "dup"
+        if con.execute("SELECT COUNT(*) FROM requests WHERE sender=? AND status='pending' AND start_utc > ?", (sid, now.isoformat())).fetchone()[0] >= MAX_PENDING:
+            return "limit"
+        con.execute("INSERT INTO requests (sender, receiver, start_utc, mode) VALUES (?,?,?,?)", (sid, them, start.isoformat(), mode))
+    return "sent"
+
+
+def requests(sid, now=None):
+    """아직 시각이 지나지 않은 신청. 받은 것과 보낸 것, 상대가 거절하거나 취소한 것."""
+    now = now or datetime.now(timezone.utc)
+    with closing(_connect()) as con:
+        rows = con.execute("SELECT * FROM requests WHERE (sender=? OR receiver=?) AND start_utc > ? ORDER BY start_utc, id", (sid, sid, now.isoformat())).fetchall()
+        out = []
+        for r in rows:
+            sent = r["sender"] == sid
+            other = con.execute("SELECT * FROM profiles WHERE sid=?", (r["receiver"] if sent else r["sender"],)).fetchone()
+            out.append({
+                "id": r["id"], "start": datetime.fromisoformat(r["start_utc"]), "mode": r["mode"], "status": r["status"], "sent": sent,
+                "by_me": r["closed_by"] == sid, "who": _student(other) if other else None,
+            })
+    return out
+
+
+def answer_request(sid, req_id, yes, now=None):
+    """받은 사람만 답할 수 있다. 'accepted', 'declined', 'gone', 'conflict' 중 하나."""
+    now = now or datetime.now(timezone.utc)
+    with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        r = con.execute("SELECT * FROM requests WHERE id=? AND receiver=? AND status='pending' AND start_utc > ?", (req_id, sid, now.isoformat())).fetchone()
+        if not r:
+            return "gone"
+        if not yes:
+            con.execute("UPDATE requests SET status='declined', closed_by=? WHERE id=?", (sid, req_id))
+            return "declined"
+        start = datetime.fromisoformat(r["start_utc"])
+        if _clash(con, sid, start) or _clash(con, r["sender"], start):
+            return "conflict"
+        appt = con.execute(
+            "INSERT INTO appointments (sid, partner_id, start_utc, mode, room, peer) VALUES (?,'',?,?,?,?)",
+            (r["sender"], r["start_utc"], r["mode"], secrets.token_hex(16), sid),
+        ).lastrowid
+        con.execute("UPDATE requests SET status='accepted', appt=? WHERE id=?", (appt, req_id))
+    return "accepted"
+
+
+def withdraw_request(sid, req_id):
+    with closing(_connect()) as con, con:
+        con.execute("DELETE FROM requests WHERE id=? AND sender=? AND status='pending'", (req_id, sid))
+
+
+def block(sid, pub, reason=None, now=None):
+    """서로 보이지 않게 하고 둘 사이의 신청과 약속을 없앤다. reason이 있으면 신고도 남긴다. 신고한 사람 수를 돌려준다."""
+    now = now or time.time()
+    with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        me = con.execute("SELECT mail FROM profiles WHERE sid=? AND mail IS NOT NULL", (sid,)).fetchone()
+        them = con.execute("SELECT sid, mail FROM profiles WHERE pub=? AND mail IS NOT NULL", (pub,)).fetchone()
+        if not me or not them or me["mail"] == them["mail"]:
+            return 0
+        con.execute("INSERT OR REPLACE INTO blocks VALUES (?,?,?)", (me["mail"], them["mail"], now))
+        _close(con, sid, them["sid"])
+        if reason in REASONS:
+            con.execute("INSERT OR REPLACE INTO reports VALUES (?,?,?,?)", (me["mail"], them["mail"], reason, now))
+            if _stopped(con, them["mail"]):
+                for r in con.execute("SELECT sid FROM profiles WHERE mail=?", (them["mail"],)).fetchall():
+                    _unlist(con, r["sid"])
+        return con.execute("SELECT COUNT(*) FROM reports WHERE target=?", (them["mail"],)).fetchone()[0]

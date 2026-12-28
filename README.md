@@ -9,7 +9,7 @@
 - Theme: *Tech for Student & Community Life*
 - [한국어 설명으로 이동](#한국어-설명)
 
-> This is a demo. Every person, university and partnership shown in the app is fictional.
+> The suggested partners you see at first are fictional samples. Matching between real students is built in and opens only when the app can send verification emails (see [Matching real students](#matching-real-students)).
 
 ## See it in action
 
@@ -29,7 +29,7 @@ These are recordings of the app running in real browsers. For the test calls, dr
 
 ## Contents
 
-[Why "GongGang"?](#why-gonggang) · [The problem](#the-problem) · [Our approach](#our-approach) · [Features](#features) · [Try the demo](#try-the-demo) · [How matching works](#how-matching-works) · [Run it yourself](#run-it-yourself) · [Project structure](#project-structure) · [Privacy and security](#privacy-and-security) · [Limits and next steps](#limits-and-next-steps) · [Use of AI](#use-of-ai)
+[Why "GongGang"?](#why-gonggang) · [The problem](#the-problem) · [Our approach](#our-approach) · [Features](#features) · [Try the demo](#try-the-demo) · [How matching works](#how-matching-works) · [Matching real students](#matching-real-students) · [Run it yourself](#run-it-yourself) · [Project structure](#project-structure) · [Privacy and security](#privacy-and-security) · [Limits and next steps](#limits-and-next-steps) · [Use of AI](#use-of-ai)
 
 ## Why "GongGang"?
 
@@ -72,11 +72,13 @@ Language exchange apps such as Tandem and HelloTalk connect people broadly. Gong
 
 | Feature | What it does |
 |---|---|
-| Profile | University, interests, free days and hours, language level |
+| Profile | University, country, interests, free days and hours, language level |
 | Matching | Up to three partners who share at least 30 free minutes, with the score and shared interests shown |
+| Real student matching | Students who verified a university email and agreed to be shown can send each other requests. A meetup is booked when the other person accepts |
+| Report and block | Available on every real student's card, request, meetup and room |
 | Time zones | Every meetup is shown in both local times |
 | Chat or video | Choose how to talk when you book. Choosing video shows a reminder that it is most stable on Wi-Fi |
-| Meetup room | Each meetup has its own chat or video room. Send the invite link to one other person to talk |
+| Meetup room | Each meetup has its own chat or video room. Matched students meet there directly. For a sample partner, send the invite link to one other person |
 | AI chat help (optional) | Shows a message in the partner's language with the original below it. If you write in a language you are learning, it suggests a corrected sentence with a short explanation that only you see |
 | Conversation review (optional) | After a chat or call: a summary, your own mistakes to rewrite, words that may need pronunciation practice, and useful phrases |
 | Five-minute alert | A calendar file with an alert 5 minutes before, plus an on-screen and browser alert while the app is open |
@@ -104,8 +106,8 @@ Language exchange apps such as Tandem and HelloTalk connect people broadly. Gong
 
 ## How matching works
 
-1. Your free time (Korea time) and each partner's free time (their local time) are converted to UTC for each actual date in the next two weeks.
-2. Partners who do not share at least 30 minutes are left out, and so are times that have already passed.
+1. Your free time (in your country's time) and each partner's free time (their local time) are converted to UTC for each actual date in the next two weeks.
+2. Partners in your own country or without at least 30 shared minutes are left out, and so are times that have passed or that a real student has already booked.
 3. Everyone else is scored out of 100:
 
    | Part | Points |
@@ -118,6 +120,24 @@ Language exchange apps such as Tandem and HelloTalk connect people broadly. Gong
 Example: you chose K-pop and data at intermediate level. Yuki likes both and is advanced, so the score is 60 + 32 = 92.
 
 This is a fixed calculation, not AI, so the same profile always gets the same scores.
+
+## Matching real students
+
+1. Verify a university email with a 6-digit code.
+2. Save your profile with a nickname and PIN.
+3. Choose **Match with real students** and agree to what other students will see: nickname, university name, email domain, country, interests, language level and shared free time.
+4. From then on you see real students instead of the samples. Only students who joined can see each other.
+5. Send a request for a shared 30 minutes. The other person accepts or declines in **My meetups**.
+6. Once accepted, the room opens only for those two people. An invite link does not work there.
+
+Rules that keep it fair and safer:
+
+- One verified email address can join with one profile at a time.
+- You can have five requests waiting at once, and cannot ask again after a decline until that time has passed.
+- Blocking hides both people from each other and cancels what was between them. It still holds if someone deletes their profile and signs up again with the same email.
+- Reports are emailed to the operator. Reports from three different students stop matching for that account.
+
+Without the `[smtp]` setting below, only sample partners are shown, because the app cannot check who is a student.
 
 ## Run it yourself
 
@@ -174,6 +194,8 @@ host = "smtp.gmail.com"
 port = 465
 user = "sender@example.com"
 password = "app password"
+# Optional: where reports go (default: sender, then user)
+# report_to = "operator@example.com"
 ```
 
 Never commit this file.
@@ -187,21 +209,22 @@ Built with Streamlit, SQLite and Python. Matching, booking, chat and video use n
 | `app.py` | Screens and user flow |
 | `ai.py` | Optional translation, corrections and review through the Claude API |
 | `matching.py` | Time zone conversion, overlap search and scoring |
-| `db.py` | SQLite storage, fictional partners, saved profiles and PIN login |
+| `db.py` | SQLite storage: sample partners, profiles and PIN login, requests, meetups, blocks and reports |
 | `call/`, `notify/` | Browser parts for video calls (WebRTC) and alerts |
 | `ics.py` | Calendar file with a 5-minute alert |
 | `mail.py` | University address check and code delivery |
 | `i18n.py` | Text in four languages and talk cards |
 | `art.py`, `style.css`, `static/` | SVG drawings, styling and the banner image |
-| `test_app.py` | Tests for matching, storage, mail, AI requests (against a fake server), translations and screens |
+| `test_app.py` | Tests for matching, requests and blocking, storage, mail, AI requests (against a fake server), translations and screens |
 
 ## Privacy and security
 
 - **Saving is optional.** Your profile is saved only if you agree and choose "Save profile". Matching works without it, and you can delete a saved profile at any time.
 - **PIN.** Stored as a salted hash, never as plain text. Five wrong tries lock the profile for 15 minutes. A lost PIN cannot be recovered.
-- **Email.** Only academic addresses (`.edu`, `.edu.xx`, `.ac.xx`) are accepted. The address is used to send the code and is not saved. Codes expire after 10 minutes or five wrong tries, and sending is rate-limited.
+- **Email.** Only academic addresses (`.edu`, `.edu.xx`, `.ac.xx`) are accepted. The address is used to send the code and is not saved. If you save a profile after verifying, the email domain and a keyed hash of the address are kept to prevent duplicate accounts and to make blocks and reports work. Codes expire after 10 minutes or five wrong tries, and sending is rate-limited.
+- **Student matching.** Off until you agree separately, and you can stop at any time. Other students never see your email address or the ID that opens your meetups. Report and block records are kept for up to 180 days after a profile is deleted.
 - **Meetups.** Saved under a random ID in the `sid` part of the URL. Anyone with that full URL can see and cancel those meetups, so share the address without it.
-- **Rooms.** The invite link contains a random 128-bit ID. Anyone with the link can enter while the second seat is free, so send it only to someone you trust. You can replace the link at any time, which also clears the chat.
+- **Rooms.** A room between matched students admits only those two. For a sample partner's room, the invite link contains a random 128-bit ID. Anyone with the link can enter while the second seat is free, so send it only to someone you trust. You can replace the link at any time, which also clears the chat.
 - **Chat.** Names and messages are stored on the server and are due for deletion 24 hours after the meetup ends.
 - **Video.** Picture and sound go directly between the two browsers and are not recorded. Setting up the call shares each person's IP address with the other device and a Google STUN server.
 - **AI help.** Off unless a person agrees when joining a room. Only the text of people who agreed is sent to Anthropic in the United States, without their names. Anthropic may keep it for 30 days. Speech is turned into text only if both people agree, and the browser's maker (such as Google or Apple) may process the sound. Transcripts and reviews are due for deletion with the chat.
@@ -209,15 +232,17 @@ Built with Streamlit, SQLite and Python. Matching, booking, chat and video use n
 
 ## Limits and next steps
 
-- Partners are fictional. Visitors are not matched with each other.
-- Because partners are fictional, you need to invite a real person to try a room.
+- Real student matching was tested with two browsers and a stand-in for the mail server, not yet with real students or real verification emails.
+- University names are typed by students. Only the email domain is verified, and the app does not check whether two universities are partners.
+- A verified email shows that someone can use a university address. It does not prove identity or age.
+- New requests are shown in the app only. There is no email or push message yet.
+- There is no operator screen for reviewing reports or lifting a stop.
 - Video may not connect on some networks without a TURN server.
 - AI features were tested with a fake API server and simulated speech, not yet with the real API or real voices. AI output can be wrong.
 - Pronunciation hints are guesses from speech recognition text, not a pronunciation score.
 - Browser alerts work only while the app is open. The calendar alert works even when it is closed. Email alerts are not included yet.
 - Data is kept in a local SQLite file and can be lost when the hosting server restarts. A real service needs an external database.
-- Email verification is optional and does not restrict matching. A few universities use other domains and are not covered.
-- A real service would also need reporting and blocking tools.
+- A few universities use other domains and are not covered.
 - Translations and talk cards have not been checked by native speakers.
 
 ## Use of AI
@@ -232,7 +257,7 @@ Generative AI (Anthropic Claude, through Claude Code) was used to write the code
 
 - 시연 주소: https://gonggang-global.streamlit.app
 - Cosmo Hacks 2026 College+ 부문 출품작
-- 화면의 인물, 대학, 협약은 모두 가상입니다.
+- 처음 보이는 추천 상대는 가상 예시입니다. 실제 학생 매칭은 인증 메일을 보낼 수 있게 설정했을 때만 열립니다.
 
 ## 기획 의도
 
@@ -257,6 +282,8 @@ Generative AI (Anthropic Claude, through Claude Code) was used to write the code
 ## 주요 기능
 
 - **매칭:** 30분 이상 시간이 겹치는 상대를 최대 3명 추천하고, 점수와 공통 관심사를 보여 줍니다.
+- **실제 학생 매칭:** 학교 메일을 인증하고 공개에 동의한 학생끼리 신청을 주고받고, 상대가 수락하면 약속이 잡힙니다. 방에는 두 사람만 들어갈 수 있습니다.
+- **신고와 차단:** 차단하면 서로 보이지 않고, 같은 메일로 다시 가입해도 풀리지 않습니다. 서로 다른 학생 3명이 신고하면 매칭이 멈춥니다.
 - **약속:** 양쪽 현지 시각을 확인하고 채팅이나 화상을 골라 확정합니다. 이미 있는 약속과 겹치면 막습니다.
 - **채팅방과 화상방:** 약속마다 방이 생기고, 초대 링크를 받은 한 사람과 대화할 수 있습니다. 화상은 두 브라우저를 직접 연결하며 녹화하지 않습니다.
 - **AI 번역과 교정 (선택):** 한국어로 쓰면 상대에게는 상대의 언어로 보이고 원문도 함께 보입니다. 배우는 언어로 쓰다 틀리면 고친 문장과 이유를 쓴 사람에게만 보여 줍니다.
@@ -269,8 +296,8 @@ Generative AI (Anthropic Claude, through Claude Code) was used to write the code
 
 ## 매칭 방식
 
-1. 내 가능 시간(한국 시간)과 상대의 현지 시간을 UTC로 바꿉니다.
-2. 앞으로 2주 안에 30분 이상 겹치는 상대만 남기고, 이미 지난 시간은 뺍니다.
+1. 내 가능 시간(내 나라 시간)과 상대의 현지 시간을 UTC로 바꿉니다.
+2. 앞으로 2주 안에 30분 이상 겹치는 다른 나라 상대만 남기고, 지난 시간과 실제 학생이 이미 약속을 잡은 시간은 뺍니다.
 3. 관심사 60점 = 60 × (공통 관심사 수 ÷ 내가 고른 관심사 수)
 4. 언어 40점 = 수준이 같으면 40, 한 단계 차이면 32, 두 단계 차이면 16
 5. 점수가 높은 3명을 추천합니다. AI가 아닌 정해진 계산입니다.
@@ -283,10 +310,12 @@ AI 기능은 Anthropic API 키를 Secrets의 `[ai]`에 넣었을 때만 켜지�
 
 ## 개인정보와 한계
 
-- PIN은 해시로만 저장하고, 학교 메일 주소는 저장하지 않습니다. PIN을 5번 틀리면 15분 동안 잠깁니다.
+- PIN은 해시로만 저장하고, 학교 메일 주소는 저장하지 않습니다. 인증한 뒤 프로필을 저장하면 메일 도메인과 주소를 알아볼 수 없게 바꾼 값을 저장해 중복 참여, 차단, 신고 확인에 씁니다. PIN을 5번 틀리면 15분 동안 잠깁니다.
 - `sid`가 든 주소를 공유하면 그 약속을 다른 사람이 보고 취소할 수 있습니다.
 - 시연 서버가 다시 시작되면 저장한 데이터가 지워질 수 있습니다.
-- 추천 상대는 가상 인물이고 이용자끼리 매칭되지는 않습니다. 대화를 시험하려면 친구에게 초대 링크를 보내야 합니다.
+- 실제 학생 매칭은 브라우저 두 개와 가짜 메일 발송으로 시험했고, 실제 학생과 실제 인증 메일로는 아직 시험하지 못했습니다.
+- 학교 이름은 본인이 적은 것이며 메일 도메인만 확인합니다. 두 학교가 자매대학인지는 확인하지 않습니다. 메일 인증이 신원이나 나이를 증명하지는 않습니다.
+- 새 신청은 앱 안에서만 알려 주고, 신고를 검토하는 운영자 화면은 아직 없습니다.
 - 채팅 글은 약속이 끝나고 24시간이 지나면 삭제 대상이 됩니다.
 - AI 도움은 방에 들어갈 때 동의한 사람의 글만 미국의 Anthropic에 보내며, 이름은 보내지 않습니다. 화상에서는 두 사람이 모두 동의했을 때만 말을 글자로 바꿉니다.
 - AI 기능은 가짜 API 서버와 흉내 낸 음성으로만 시험했고, 실제 API와 목소리로는 아직 시험하지 못했습니다. 발음 안내는 음성 인식 결과로 짐작한 것이며 평가 점수가 아닙니다.

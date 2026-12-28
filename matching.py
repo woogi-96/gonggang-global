@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 UTC = timezone.utc
 HOME_TZ = "Asia/Seoul"
+ZONES = {"kr": HOME_TZ, "jp": "Asia/Tokyo", "cn": "Asia/Shanghai", "tw": "Asia/Taipei", "vn": "Asia/Ho_Chi_Minh", "th": "Asia/Bangkok"}
 SLOT = timedelta(minutes=30)
 HORIZON_DAYS = 14  # 오늘부터 2주 안의 날짜만 본다
 
@@ -62,13 +63,16 @@ def score(my_interests, my_level, partner):
 
 def recommend(profile, partners, now=None, top=3):
     now = now or datetime.now(UTC)
-    mine = to_utc_ranges(profile["days"], profile["start"], profile["end"], HOME_TZ, now)
+    mine = to_utc_ranges(profile["days"], profile["start"], profile["end"], ZONES[profile.get("country", "kr")], now)
     results = []
     for p in partners:
+        if p["country"] == profile.get("country", "kr"):
+            continue  # 다른 나라 학생끼리 만나는 서비스다
         theirs = to_utc_ranges(
             p["days"], time.fromisoformat(p["start"]), time.fromisoformat(p["end"]), p["tz"], now
         )
-        slots = overlap_slots(mine, theirs, now)
+        # 상대가 이미 다른 약속을 잡은 시간은 뺀다.
+        slots = [s for s in overlap_slots(mine, theirs, now) if all(abs(s - b) >= SLOT for b in p.get("busy", []))]
         if slots:
             results.append({"partner_id": p["id"], "slots": slots, **score(profile["interests"], profile["level"], p)})
     results.sort(key=lambda r: (-r["score"], r["slots"][0], r["partner_id"]))

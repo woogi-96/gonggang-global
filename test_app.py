@@ -44,6 +44,17 @@ class Matching(unittest.TestCase):
         self.assertEqual(overlap_slots([(a, a + timedelta(minutes=29))], [(a, a + timedelta(hours=1))], NOW), [])
         self.assertEqual(len(overlap_slots([(a, a + timedelta(minutes=60))], [(a, a + timedelta(hours=1))], NOW)), 2)
 
+    def test_own_time_zone_and_country(self):
+        got = recommend({**ME, "country": "jp"}, PARTNERS, NOW, top=9)
+        self.assertNotIn("jp", [dict((p["id"], p["country"]) for p in PARTNERS)[r["partner_id"]] for r in got])
+        linh = [p for p in PARTNERS if p["id"] == "linh"]
+        vn = {**ME, "country": "vn", "start": time(12), "end": time(12, 30)}
+        self.assertEqual(recommend(vn, [{**linh[0], "country": "th", "tz": "Asia/Bangkok"}], NOW)[0]["slots"], recommend(ME, linh, NOW)[0]["slots"])
+
+    def test_busy_slots_hidden(self):
+        slot = recommend(ME, PARTNERS[:1], NOW)[0]["slots"]
+        self.assertEqual(recommend(ME, [{**PARTNERS[0], "busy": slot}], NOW), [])
+
     def test_no_overlap(self):
         self.assertEqual(recommend({**ME, "start": time(3), "end": time(4)}, PARTNERS, NOW), [])
 
@@ -170,6 +181,129 @@ class Storage(unittest.TestCase):
                 self.assertEqual((db.messages(i), db.get_signal(i, "host")), ([], None))
             finally:
                 db.DB_PATH = old
+
+
+class Students(unittest.TestCase):
+    """실제 학생 매칭의 저장 규칙. 화면 없이 확인한다."""
+
+    def setUp(self):
+        self.dir, self.old = tempfile.TemporaryDirectory(), db.DB_PATH
+        db.DB_PATH = Path(self.dir.name) / "t.db"
+        db.init()
+        for who, country in (("mina", "kr"), ("yuki", "jp"), ("linh", "vn")):
+            self.join(who, country)
+        self.t = NOW + timedelta(days=1)
+
+    def tearDown(self):
+        db.DB_PATH = self.old
+        self.dir.cleanup()
+
+    def join(self, who, country, mail=None):
+        data = {"interests": ["kpop"], "days": [1], "start": "14:00", "end": "15:00", "level": "beginner", "school": "S", "verified": False, "name": who.title(), "country": country}
+        self.assertEqual(db.create_profile(who, "123456", who, data), who)
+        db.set_mail(who, db.mail_id(mail or f"{who}@x.ac.kr"), "x.ac.kr")
+        return db.set_listed(who, True)
+
+    def pub(self, who):
+        return db.student(who)["id"]
+
+    def ask(self, a, b, start=None, now=NOW):
+        return db.send_request(a, self.pub(b), start or self.t, "video", now=now)
+
+    def inbox(self, who):
+        return db.requests(who, now=NOW)
+
+    def names(self, who):
+        return sorted(p["name"] for p in db.students(who))
+
+    def test_only_joined_students_see_each_other(self):
+        self.assertEqual(self.names("mina"), ["Linh", "Yuki"])
+        db.set_listed("yuki", False)
+        self.assertEqual((self.names("mina"), self.names("yuki")), (["Linh"], []))
+        db.create_profile("nomail", "123456", "nomail", {})
+        self.assertFalse(db.set_listed("nomail", True))
+        shown = json.dumps(db.students("mina"), default=str)
+        self.assertNotIn('"linh"', shown)  # sid
+        self.assertNotIn(db.mail_id("linh@x.ac.kr"), shown)
+
+    def test_accept_makes_a_private_room(self):
+        self.assertEqual(self.ask("mina", "yuki"), "sent")
+        r = self.inbox("yuki")[0]
+        self.assertEqual((r["who"]["name"], r["sent"], r["status"]), ("Mina", False, "pending"))
+        self.assertEqual([db.answer_request(s, r["id"], True, now=NOW) for s in ("mina", "linh", "yuki", "yuki")], ["gone", "gone", "accepted", "gone"])
+        a = db.appointments("yuki")[0]
+        self.assertEqual((a["mode"], a["id"]), ("video", db.appointments("mina")[0]["id"]))
+        self.assertEqual([db.enter_room(a["room"], s)[0] for s in ("mina", "yuki", "linh", "someone")], ["host", "guest", "full", "full"])
+        self.assertIsNone(db.reset_room("mina", a["id"]))
+        self.assertFalse(db.add_appointment("yuki", "linh", self.t))
+        self.assertEqual(self.ask("linh", "mina"), "conflict")
+        self.assertEqual(next(p for p in db.students("linh") if p["name"] == "Mina")["busy"], [self.t])
+        db.cancel_appointment("linh", a["id"])
+        self.assertEqual(len(db.appointments("mina")), 1)
+        db.cancel_appointment("yuki", a["id"])
+        self.assertEqual((db.appointments("mina"), self.inbox("mina")[0]["status"], self.inbox("mina")[0]["by_me"]), ([], "cancelled", False))
+
+    def test_request_rules(self):
+        self.assertEqual(self.ask("mina", "yuki", now=self.t), "past")
+        self.assertEqual([self.ask("mina", "yuki"), self.ask("mina", "yuki"), self.ask("yuki", "mina")], ["sent", "dup", "dup"])
+        self.assertEqual(db.answer_request("yuki", self.inbox("yuki")[0]["id"], False, now=NOW), "declined")
+        self.assertEqual(self.ask("mina", "yuki", self.t + timedelta(hours=1)), "dup")  # 거절한 사람을 다시 조르지 못한다
+        self.assertEqual(self.ask("yuki", "mina"), "sent")
+        for i in range(db.MAX_PENDING + 1):
+            self.join(f"s{i}", "jp")
+        self.assertEqual([self.ask("mina", f"s{i}") for i in range(db.MAX_PENDING + 1)], ["sent"] * db.MAX_PENDING + ["limit"])
+        self.assertEqual(self.ask("linh", "yuki"), "sent")
+        ids = [r["id"] for r in self.inbox("yuki") if not r["sent"] and r["status"] == "pending"]
+        db.answer_request("mina", next(r["id"] for r in self.inbox("mina") if not r["sent"]), True, now=NOW)
+        self.assertEqual(db.answer_request("yuki", ids[0], True, now=NOW), "conflict")
+
+    def test_block_survives_a_new_profile(self):
+        self.ask("mina", "yuki")
+        db.answer_request("yuki", self.inbox("yuki")[0]["id"], True, now=NOW)
+        db.block("mina", self.pub("yuki"))
+        self.assertEqual((self.names("mina"), self.names("yuki"), db.appointments("yuki")), (["Linh"], ["Linh", ], []))
+        db.delete_profile("yuki")
+        self.assertTrue(self.join("again", "jp", "Yuki+2@x.ac.kr"))
+        self.assertEqual((self.names("mina"), self.names("linh")), (["Linh"], ["Again", "Mina"]))
+
+    def test_three_reports_stop_matching(self):
+        self.join("aoi", "jp")
+        target = self.pub("yuki")
+        self.assertEqual([db.block(s, target, "rude") for s in ("mina", "mina", "linh")], [1, 1, 2])
+        self.assertTrue(db.account("yuki")["listed"])
+        self.assertEqual(db.block("aoi", target, "spam"), 3)
+        self.assertEqual((db.account("yuki")["listed"], db.set_listed("yuki", True)), (False, False))
+        db.delete_profile("yuki")
+        self.assertFalse(self.join("again", "jp", "yuki@x.ac.kr"))
+
+    def test_one_profile_per_mail(self):
+        self.assertTrue(self.join("mina2", "kr", "mina@x.ac.kr"))
+        self.assertEqual((db.account("mina")["listed"], self.names("linh")), (False, ["Mina2", "Yuki"]))
+
+    def test_leaving_cancels_for_the_partner(self):
+        self.ask("mina", "yuki")
+        db.answer_request("yuki", self.inbox("yuki")[0]["id"], True, now=NOW)
+        db.delete_profile("mina")
+        r = self.inbox("yuki")[0]
+        self.assertEqual((db.appointments("yuki"), r["status"], r["who"]), ([], "cancelled", None))
+
+    def test_mail_address_is_not_stored(self):
+        self.assertNotIn(b"mina@x.ac.kr", db.DB_PATH.read_bytes())
+
+    def test_old_database_is_upgraded(self):
+        import sqlite3
+        db.DB_PATH = Path(self.dir.name) / "old.db"
+        con = sqlite3.connect(db.DB_PATH)
+        con.execute("CREATE TABLE profiles (nick TEXT PRIMARY KEY, salt BLOB NOT NULL, pin BLOB NOT NULL, sid TEXT NOT NULL UNIQUE, data TEXT NOT NULL, fails INTEGER NOT NULL DEFAULT 0, locked_until REAL NOT NULL DEFAULT 0, used REAL NOT NULL)")
+        con.execute("INSERT INTO profiles (nick, salt, pin, sid, data, used) VALUES ('a', x'00', x'00', 'a', '{}', 0)")
+        con.execute("CREATE TABLE appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, partner_id TEXT NOT NULL, start_utc TEXT NOT NULL, UNIQUE (sid, start_utc))")
+        con.execute("INSERT INTO appointments (sid, partner_id, start_utc) VALUES ('a', 'yuki', ?)", (NOW.isoformat(),))
+        con.commit()
+        con.close()
+        db.init()
+        db.init()
+        self.assertIsNone(db.appointments("a")[0]["peer"])
+        self.assertEqual(db.account("a"), {"mail": False, "listed": False, "stopped": False})
 
 
 MESSAGE = {"translation": "はじめまして。", "corrected": "", "why": ""}
@@ -370,6 +504,81 @@ class Screens(unittest.TestCase):
             self.click("do_check")
             self.assertEqual(self.app.session_state["verified"], "mail")
             self.assertNotIn("v_ticket", self.app.session_state)
+
+    def test_student_matching(self):
+        """메일 인증 -> 저장 -> 참여 -> 신청 -> 수락 -> 방 -> 신고까지 두 사람의 화면으로 확인한다."""
+        from streamlit.testing.v1 import AppTest
+        cfg = {"host": "h", "user": "u@example.com", "password": "p"}
+        apps = [self.app, AppTest.from_file(str(Path(__file__).with_name("app.py")), default_timeout=20)]
+
+        def press(app, key):
+            app.button(key=key).click().run()
+            self.assertFalse(app.exception)
+
+        with patch("mail.send") as send:
+            for app, nick, country, start in ((apps[0], "Mina", "kr", 14), (apps[1], "Yuki", "vn", 12)):
+                app.secrets["smtp"] = cfg
+                app.run()
+                app.session_state["p_school"] = "<b>School</b>"
+                app.selectbox(key="p_country").set_value(country)
+                app.session_state["p_start"], app.session_state["p_end"] = time(start), time(start + 1)
+                app.text_input(key="v_email").set_value(f"{nick}@example.ac.kr".lower())
+                press(app, "do_verify")
+                app.text_input(key="v_code").set_value(app.session_state["v_ticket"]["code"])
+                press(app, "do_check")
+                app.text_input(key="a_nick").set_value(nick)
+                app.text_input(key="a_pin").set_value("123456")
+                app.text_input(key="a_pin2").set_value("123456")
+                app.checkbox(key="a_ok").set_value(True)
+                press(app, "do_signup")
+                press(app, "match_go")
+                self.assertEqual((app.session_state["m_msg"], app.session_state["live"]), ("consent_need", False))
+                app.checkbox(key="m_ok").set_value(True)
+                press(app, "match_go")
+                self.assertTrue(app.session_state["live"])
+            mina, yuki = apps
+            press(mina, "find")
+            pub = db.student(yuki.session_state["sid"])["id"]
+            self.assertEqual([r["partner_id"] for r in mina.session_state["results"]], [pub])
+            page = self.page(mina)
+            self.assertIn("&lt;b&gt;School&lt;/b&gt;", page)
+            self.assertNotIn("<b>School</b>", page)
+            self.assertIn("example.ac.kr", page)
+            press(mina, f"book_{pub}")
+            press(mina, "confirm")
+            self.assertEqual(mina.session_state["flash"], "req_sent")
+            yuki.run()
+            press(yuki, "req_open")
+            press(yuki, next(b.key for b in yuki.button if b.key.startswith("yes_")))
+            self.assertEqual(yuki.session_state["flash"], "booked")
+            a = db.appointments(yuki.session_state["sid"])[0]
+            for app in apps:
+                press(app, "nav_appts")
+                press(app, f"open_{a['id']}")
+                self.assertNotIn("new_link", [b.key for b in app.button])
+                press(app, "join")
+            self.assertEqual([m["name"] for m in db.messages(a["id"])], ["Mina", "Yuki"])
+            sent = send.call_count
+            mine = db.student(mina.session_state["sid"])["id"]
+            press(yuki, f"report_room_{mine}")  # 이유를 고르지 않으면 보내지 않는다
+            self.assertEqual(send.call_count, sent)
+            yuki.radio(key=f"why_room_{mine}").set_value("rude")
+            press(yuki, f"report_room_{mine}")
+            self.assertEqual((send.call_args[0][1], yuki.session_state["flash"]), ("u@example.com", "reported"))
+            self.assertEqual((db.appointments(mina.session_state["sid"]), yuki.session_state["results"]), ([], []))
+            mina.run()
+            self.assertFalse(mina.exception)
+            # 로그아웃하면 실제 학생은 보이지 않는다.
+            press(mina, "nav_home")
+            press(mina, "do_logout")
+            self.assertFalse(mina.session_state["live"])
+            mina.text_input(key="l_nick").set_value("mina")
+            mina.text_input(key="l_pin").set_value("123456")
+            press(mina, "do_login")
+            self.assertEqual((mina.session_state["live"], mina.session_state["verified"]), (True, "mail"))
+
+    def test_no_real_students_without_mail(self):
+        self.assertIn(i18n.TEXT["match_off"]["ko"], [c.value for c in self.app.caption])
 
     def test_mail_failure(self):
         cfg = {"smtp": {"host": "h", "user": "u@example.com", "password": "p"}}
