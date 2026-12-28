@@ -1,3 +1,5 @@
+[![GongGang Global home screen](media/cover.png)](https://gonggang-global.streamlit.app/?lang=en)
+
 # GongGang Global (공강 글로벌)
 
 **Turn a free 30 minutes between classes into a conversation with a student at a partner university.**
@@ -8,6 +10,22 @@
 - [한국어 설명으로 이동](#한국어-설명)
 
 > This is a demo. Every person, university and partnership shown in the app is fictional.
+
+## See it in action
+
+These are recordings of the app running in real browsers. For the test calls, drawn characters were used as the camera picture instead of real people.
+
+**Book a 30-minute meetup and choose chat or video**
+
+![Booking a meetup and choosing a video call](media/booking.gif)
+
+**Chat: two browsers talking in the same room (AI help off)**
+
+![Two browsers chatting in one room](media/chat.gif)
+
+**Video call: two browsers connected directly (AI help off)**
+
+![Two browsers in a video call](media/video.gif)
 
 ## Contents
 
@@ -57,9 +75,13 @@ Language exchange apps such as Tandem and HelloTalk connect people broadly. Gong
 | Profile | University, interests, free days and hours, language level |
 | Matching | Up to three partners who share at least 30 free minutes, with the score and shared interests shown |
 | Time zones | Every meetup is shown in both local times |
-| Chat or video | Choose how to talk. Choosing video shows a reminder that it is most stable on Wi-Fi |
+| Chat or video | Choose how to talk when you book. Choosing video shows a reminder that it is most stable on Wi-Fi |
+| Meetup room | Each meetup has its own chat or video room. Send the invite link to one other person to talk |
+| AI chat help (optional) | Shows a message in the partner's language with the original below it. If you write in a language you are learning, it suggests a corrected sentence with a short explanation that only you see |
+| Conversation review (optional) | After a chat or call: a summary, your own mistakes to rewrite, words that may need pronunciation practice, and useful phrases |
+| Five-minute alert | A calendar file with an alert 5 minutes before, plus an on-screen and browser alert while the app is open |
 | Double-booking check | A meetup that overlaps one you already have is refused |
-| Talk cards | Six topics with a phrase in Japanese, Vietnamese, Simplified Chinese, Traditional Chinese, Thai or Korean |
+| Talk cards | Six topics with a phrase in Korean, Simplified Chinese, Traditional Chinese, Japanese, Vietnamese or Thai |
 | University email check | Sends a 6-digit code to academic addresses, or runs in demo mode without mail settings |
 | Saved profile | Optional. Load it next time with a nickname and a 6-digit PIN |
 | Four languages | Korean, Chinese, English and Japanese interface |
@@ -77,7 +99,8 @@ Language exchange apps such as Tandem and HelloTalk connect people broadly. Gong
 
 3. Choose **Book 30 minutes** for Yuki, pick chat or video, and confirm.
 4. Try to book Yu-en at the same time. The app refuses because the two meetups overlap.
-5. Open **Talk cards** for conversation starters.
+5. In **My meetups**, open the room and send the invite link to a friend, or open it in another browser. Both of you enter a name and join. For video, both press **Turn on camera and start**.
+6. Open **Talk cards** for conversation starters.
 
 ## How matching works
 
@@ -114,6 +137,33 @@ Run the tests:
 .venv/bin/python -m unittest
 ```
 
+### AI translation, corrections and review (optional)
+
+These features call the Claude API, which is paid by use. Without a key the app works as a normal chat and says the AI features are not set up. To turn them on, add this to `.streamlit/secrets.toml` (ignored by Git), or paste it into the app's Secrets setting on Streamlit Community Cloud:
+
+```toml
+[ai]
+api_key = "your Anthropic API key"
+# Optional
+# model = "claude-opus-5-6"
+# daily_limit = 500
+```
+
+`daily_limit` caps the number of AI calls per day (UTC) for the whole app, because anyone with the address can use it. Set a spending limit in the Anthropic Console as well.
+
+In a video call, each browser turns its own microphone into text with its built-in speech recognition, so this part needs Chrome or Safari.
+
+### Video calls across strict networks (optional)
+
+Calls connect two browsers directly and use a public STUN server to find the route. Some company, campus or mobile networks block this. A TURN relay server fixes it: add its details to the same secrets file described below.
+
+```toml
+[turn]
+urls = "turn:turn.example.com:3478"
+username = "user"
+credential = "password"
+```
+
 ### Sending verification codes (optional)
 
 Without mail settings the app runs in demo mode: it checks only the address format and says so on screen. To send real codes, create `.streamlit/secrets.toml` (ignored by Git), or paste the same text into the app's Secrets setting on Streamlit Community Cloud:
@@ -130,17 +180,20 @@ Never commit this file.
 
 ## Project structure
 
-Built with Streamlit, SQLite and Python. No paid API is used.
+Built with Streamlit, SQLite and Python. Matching, booking, chat and video use no paid API. Only the optional AI features do.
 
 | File | Role |
 |---|---|
 | `app.py` | Screens and user flow |
+| `ai.py` | Optional translation, corrections and review through the Claude API |
 | `matching.py` | Time zone conversion, overlap search and scoring |
 | `db.py` | SQLite storage, fictional partners, saved profiles and PIN login |
+| `call/`, `notify/` | Browser parts for video calls (WebRTC) and alerts |
+| `ics.py` | Calendar file with a 5-minute alert |
 | `mail.py` | University address check and code delivery |
 | `i18n.py` | Text in four languages and talk cards |
-| `art.py`, `style.css` | SVG drawings and styling |
-| `test_app.py` | Tests for matching, storage, mail, translations and screens |
+| `art.py`, `style.css`, `static/` | SVG drawings, styling and the banner image |
+| `test_app.py` | Tests for matching, storage, mail, AI requests (against a fake server), translations and screens |
 
 ## Privacy and security
 
@@ -148,12 +201,20 @@ Built with Streamlit, SQLite and Python. No paid API is used.
 - **PIN.** Stored as a salted hash, never as plain text. Five wrong tries lock the profile for 15 minutes. A lost PIN cannot be recovered.
 - **Email.** Only academic addresses (`.edu`, `.edu.xx`, `.ac.xx`) are accepted. The address is used to send the code and is not saved. Codes expire after 10 minutes or five wrong tries, and sending is rate-limited.
 - **Meetups.** Saved under a random ID in the `sid` part of the URL. Anyone with that full URL can see and cancel those meetups, so share the address without it.
+- **Rooms.** The invite link contains a random 128-bit ID. Anyone with the link can enter while the second seat is free, so send it only to someone you trust. You can replace the link at any time, which also clears the chat.
+- **Chat.** Names and messages are stored on the server and are due for deletion 24 hours after the meetup ends.
+- **Video.** Picture and sound go directly between the two browsers and are not recorded. Setting up the call shares each person's IP address with the other device and a Google STUN server.
+- **AI help.** Off unless a person agrees when joining a room. Only the text of people who agreed is sent to Anthropic in the United States, without their names. Anthropic may keep it for 30 days. Speech is turned into text only if both people agree, and the browser's maker (such as Google or Apple) may process the sound. Transcripts and reviews are due for deletion with the chat.
 - **Notice.** The home page has a privacy notice that refers to Korean and overseas data protection laws. It is a draft and has not been legally reviewed.
 
 ## Limits and next steps
 
 - Partners are fictional. Visitors are not matched with each other.
-- Chat and video are recorded as a choice, but no real chat room or video link is created.
+- Because partners are fictional, you need to invite a real person to try a room.
+- Video may not connect on some networks without a TURN server.
+- AI features were tested with a fake API server and simulated speech, not yet with the real API or real voices. AI output can be wrong.
+- Pronunciation hints are guesses from speech recognition text, not a pronunciation score.
+- Browser alerts work only while the app is open. The calendar alert works even when it is closed. Email alerts are not included yet.
 - Data is kept in a local SQLite file and can be lost when the hosting server restarts. A real service needs an external database.
 - Email verification is optional and does not restrict matching. A few universities use other domains and are not covered.
 - A real service would also need reporting and blocking tools.
@@ -161,7 +222,7 @@ Built with Streamlit, SQLite and Python. No paid API is used.
 
 ## Use of AI
 
-Generative AI (Anthropic Claude, through Claude Code) was used to write the code, styling, SVG drawings, translations, talk cards, fictional profiles, privacy notice and this README. The team provided the proposal, survey and UI mockup. The app itself does not call any AI service while running.
+Generative AI (Anthropic Claude, through Claude Code) was used to write the code, styling, SVG drawings, translations, talk cards, fictional profiles, privacy notice and this README. The team provided the proposal, survey, UI mockup and the banner image. While running, the app calls Claude only for the optional AI chat help and conversation review, and only when a key is set. Matching does not use AI.
 
 ---
 
@@ -197,7 +258,11 @@ Generative AI (Anthropic Claude, through Claude Code) was used to write the code
 
 - **매칭:** 30분 이상 시간이 겹치는 상대를 최대 3명 추천하고, 점수와 공통 관심사를 보여 줍니다.
 - **약속:** 양쪽 현지 시각을 확인하고 채팅이나 화상을 골라 확정합니다. 이미 있는 약속과 겹치면 막습니다.
-- **대화카드:** 6가지 주제와 일본어, 베트남어, 중국어 간체·번체, 태국어, 한국어 표현을 제공합니다.
+- **채팅방과 화상방:** 약속마다 방이 생기고, 초대 링크를 받은 한 사람과 대화할 수 있습니다. 화상은 두 브라우저를 직접 연결하며 녹화하지 않습니다.
+- **AI 번역과 교정 (선택):** 한국어로 쓰면 상대에게는 상대의 언어로 보이고 원문도 함께 보입니다. 배우는 언어로 쓰다 틀리면 고친 문장과 이유를 쓴 사람에게만 보여 줍니다.
+- **대화 복습 (선택):** 채팅이나 화상이 끝나면 대화 요약, 다시 써 볼 문장, 발음을 확인해 볼 말, 오늘의 표현을 보여 줍니다.
+- **5분 전 알림:** 캘린더에 추가하면 앱을 닫아도 5분 전에 알려 줍니다. 앱을 열어 두면 화면과 브라우저 알림으로도 알려 줍니다.
+- **대화카드:** 6가지 주제와 한국어, 중국어 간체·번체, 일본어, 베트남어, 태국어 표현을 제공합니다.
 - **학교 메일 인증:** 대학 주소로 6자리 인증번호를 보냅니다. 메일 설정이 없으면 주소 형식만 확인하는 시연 모드로 동작합니다.
 - **프로필 저장:** 동의한 경우에만 저장하고, 다음에 닉네임과 6자리 PIN으로 불러옵니다.
 - **4개 언어 화면:** 한국어, 중국어, 영어, 일본어
@@ -214,14 +279,20 @@ Generative AI (Anthropic Claude, through Claude Code) was used to write the code
 
 macOS에서는 `run.command`를 더블클릭하거나 위의 [Run it yourself](#run-it-yourself) 명령을 실행합니다.
 
+AI 기능은 Anthropic API 키를 Secrets의 `[ai]`에 넣었을 때만 켜지며, 쓴 만큼 요금이 나갑니다. 설정 방법은 위의 [AI translation, corrections and review](#ai-translation-corrections-and-review-optional)에 있습니다.
+
 ## 개인정보와 한계
 
 - PIN은 해시로만 저장하고, 학교 메일 주소는 저장하지 않습니다. PIN을 5번 틀리면 15분 동안 잠깁니다.
 - `sid`가 든 주소를 공유하면 그 약속을 다른 사람이 보고 취소할 수 있습니다.
 - 시연 서버가 다시 시작되면 저장한 데이터가 지워질 수 있습니다.
-- 실제 채팅방이나 화상 링크는 만들어지지 않으며, 이용자끼리 매칭되지는 않습니다.
+- 추천 상대는 가상 인물이고 이용자끼리 매칭되지는 않습니다. 대화를 시험하려면 친구에게 초대 링크를 보내야 합니다.
+- 채팅 글은 약속이 끝나고 24시간이 지나면 삭제 대상이 됩니다.
+- AI 도움은 방에 들어갈 때 동의한 사람의 글만 미국의 Anthropic에 보내며, 이름은 보내지 않습니다. 화상에서는 두 사람이 모두 동의했을 때만 말을 글자로 바꿉니다.
+- AI 기능은 가짜 API 서버와 흉내 낸 음성으로만 시험했고, 실제 API와 목소리로는 아직 시험하지 못했습니다. 발음 안내는 음성 인식 결과로 짐작한 것이며 평가 점수가 아닙니다.
+- 화상은 네트워크에 따라 연결되지 않을 수 있습니다. 이때는 중계(TURN) 서버가 필요합니다.
 - 개인정보 안내는 법률 검토를 받지 않은 초안이고, 번역은 원어민 검수를 거치지 않았습니다.
 
 ## 생성형 AI 사용 공개
 
-코드, 화면 스타일, SVG 그림, 번역, 대화카드, 가상 인물, 개인정보 안내, 이 문서는 Anthropic Claude(Claude Code)로 작성했습니다. 기획서, 설문, UI 목업은 제작자가 제공했습니다. 앱은 실행 중에 생성형 AI를 호출하지 않습니다.
+코드, 화면 스타일, SVG 그림, 번역, 대화카드, 가상 인물, 개인정보 안내, 이 문서는 Anthropic Claude(Claude Code)로 작성했습니다. 기획서, 설문, UI 목업, 배너 그림은 제작자가 제공했습니다. 앱은 실행 중에 AI 번역·교정·복습을 켰을 때만 Claude를 호출하며, 매칭에는 AI를 쓰지 않습니다.

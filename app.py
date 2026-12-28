@@ -11,22 +11,28 @@
 import html
 import re
 import smtplib
+import unicodedata
 import uuid
 from datetime import datetime, time, timezone
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 import streamlit as st
+import streamlit.components.v1 as components
 
+import ai
 import art
 import db
+import ics
 import mail
-from i18n import CARDS, CITIES, COUNTRIES, INTERESTS, LANG_FLAGS, LANGS, LEVEL_TEXT, PHRASE_LANGS, TEXT, WEEKDAYS, fmt_date
+from i18n import CARDS, COUNTRIES, COUNTRY_TALK, INTERESTS, LANG_FLAGS, LANGS, LEVEL_TEXT, PHRASE_LANGS, TALK_LANGS, TEXT, UI_TALK, WEEKDAYS, fmt_date
 from matching import HOME_TZ, LEVELS, SLOT, recommend
 
 st.set_page_config(page_title="GongGang Global", page_icon="🌏", layout="wide", initial_sidebar_state="collapsed")
 
 S = st.session_state
+ABOUT_URL = "https://github.com/woogi-96/gonggang-global#readme"
 PAGES = ["home", "match", "appts", "cards"]
 DEFAULTS = {
     "p_interests": ["kpop", "data"], "p_days": [1, 3], "p_start": time(14, 0), "p_end": time(14, 30),
@@ -52,6 +58,8 @@ if "page" not in S:
     # 이름이나 이메일이 아닌 임의 번호로만 약속을 구분한다. 주소에 넣어 새로고침해도 약속이 남는다.
     S.sid = q.get("sid") if re.fullmatch(r"[0-9a-f]{32}", q.get("sid", "")) else uuid.uuid4().hex
     S.page, S.verified = "home", False
+    if re.fullmatch(r"[0-9a-f]{32}", q.get("room", "")):
+        S.page, S.room = "room", q["room"]
     S.p_school = TEXT["school_sample"][S.lang]
     for k, v in DEFAULTS.items():
         S[k] = v
@@ -59,7 +67,7 @@ if "page" not in S:
 for k in ["lang", "p_school", *DEFAULTS]:
     if k in S:
         S[k] = S[k]
-st.query_params.from_dict({"lang": S.lang, "sid": S.sid})
+st.query_params.from_dict({"lang": S.lang, "sid": S.sid, **({"room": S.room} if S.page == "room" else {})})
 L = S.lang
 
 
@@ -169,14 +177,15 @@ def topbar():
 
 
 def hero():
-    base = datetime(2026, 1, 6, 14, tzinfo=ZoneInfo(HOME_TZ))
-    chip = lambda cls, c, tz: f'<div class="gg-city {cls}"><div>{art.flag(c)}{CITIES[c][L]}</div><small>{local(base, tz):%H:%M}</small></div>'
-    st.html(
-        f'<section class="gg-hero"><div><span class="gg-pill">{art.icon("globe")}{t("hero_badge")}</span>'
-        f'<h1>{t("hero_1")}<br>{t("hero_pre")}<span class="gg-hl">{t("hero_2")}</span>{t("hero_3")} 👋🌏</h1><p class="gg-sub">{t("hero_sub")}</p>'
-        f'<div class="gg-chips"><span>{art.icon("clock")}{t("chip_30")}</span><span>{art.icon("heart")}{t("chip_interest")}</span><span>{art.icon("globe")}{t("chip_tz")}</span></div></div>'
-        f'<div class="gg-art">{art.hero()}{chip("a", "jp", "Asia/Tokyo")}{chip("b", "vn", "Asia/Ho_Chi_Minh")}{chip("c", "tw", "Asia/Taipei")}</div></section>'
-    )
+    """제작자가 준 배너 그림 위에 제목과 버튼을 얹는다. 글자는 그림에 넣지 않아 언어를 바꾸면 함께 바뀐다."""
+    with st.container(key="hero"):
+        st.html(
+            f'<span class="gg-pill">{art.icon("heart", art.MINT)}{t("hero_badge")}</span>'
+            f'<h1>{t("hero_1")}<br>{t("hero_pre")}<span class="gg-hl">{t("hero_2")}</span>{t("hero_3")}</h1><p class="gg-sub">{t("hero_sub")}</p>'
+        )
+        with st.container(key="herobtn", horizontal=True):
+            st.button(t("hero_go"), key="hero_go", type="primary", icon=":material/arrow_circle_right:", on_click=go, args=("match",))
+            st.link_button(t("hero_about"), ABOUT_URL, icon=":material/play_circle:")
 
 
 def smtp_config():
@@ -385,17 +394,16 @@ def start_booking(pid):
     S.pop("slot", None)
 
 
-def partner_card(r):
+def partner_card(r, first):
     p, s = PARTNERS[r["partner_id"]], r["slots"][0]
     tags = "".join(f'<span class="gg-tag">{INTERESTS[i][L]}</span>' for i in r["common"]) or f'<span class="gg-tag n">{t("no_common")}</span>'
-    ring = f'background:conic-gradient(#26C6A2 0,#29B6F6 {r["score"]}%,#E6EEF5 {r["score"]}% 100%)'
     with st.container(key=f"pc_{p['id']}"):
         st.html(
-            f'<div class="gg-pc">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]} <span>· {uni(p)} {art.flag(p["country"])}</span></div><div class="gg-tags">{tags}</div></div>'
-            f'<div class="gg-score"><div class="gg-ring" style="{ring}"><b>{t("points", n=r["score"])}</b></div><small>{t("points_detail", i=r["interest_pts"], l=r["level_pts"])}</small></div>'
-            f'<div class="gg-time">{art.icon("clock")}<b>{t("overlap")}:</b>{side(s, HOME_TZ, "kr")}<em>=</em>{side(s, p["tz"], p["country"])}</div></div>'
+            f'<div class="gg-pc">{art.avatar(p["avatar"])}<b class="gg-name">{p["name"]}</b><small>{art.flag(p["country"])}{uni(p)}</small>'
+            f'<span class="gg-score" title="{t("points_detail", i=r["interest_pts"], l=r["level_pts"])}">{t("match_pts", n=r["score"])} ♥</span><div class="gg-tags">{tags}</div>'
+            f'<div class="gg-time"><b>{art.icon("clock")}{t("overlap")}</b>{side(s, HOME_TZ, "kr")}<em>=</em>{side(s, p["tz"], p["country"])}</div></div>'
         )
-        st.button(t("book"), key=f"book_{p['id']}", type="primary", icon=":material/calendar_month:", width="stretch", on_click=start_booking, args=(p["id"],))
+        st.button(t("book"), key=f"book_{p['id']}", type="primary" if first else "secondary", width="stretch", on_click=start_booking, args=(p["id"],))
 
 
 def recommendations():
@@ -404,8 +412,11 @@ def recommendations():
         st.html(f'<div class="gg-head"><div class="gg-box m">{art.icon("spark", art.MINT)}</div><h2>{t("rec_title")}</h2>{count}</div>')
         if S.searched != profile():
             st.html(f'<div class="gg-stale">{t("stale")}</div>')
-        for r in S.results:
-            partner_card(r)
+        if S.results:
+            with st.container(key="cardrow"):
+                for r, col in zip(S.results, st.columns(3)):
+                    with col:
+                        partner_card(r, r is S.results[0])
         if not S.results:
             st.html(f'<div class="gg-empty"><h3>{t("empty_title")}</h3><p>{t("empty_sub")}</p></div>')
 
@@ -491,7 +502,12 @@ def appointments_page():
             st.html(f'<div class="gg-who">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]} <span>· {uni(p)}</span>{past}</div><b>{fmt_date(local(a["start"], HOME_TZ), L)}</b> <span class="gg-tag">{t("tag_video") if a["mode"] == "video" else t("tag_chat")}</span></div></div>{both_big(a["start"], p)}')
             if a["mode"] == "video":
                 st.caption(f':material/wifi: {t("wifi")}')
-            st.button(t("cancel"), key=f"cancel_{a['id']}", on_click=cancel, args=(a["id"],))
+            with st.container(key=f"apbtn_{a['id']}", horizontal=True):
+                label, icon = ("open_video", ":material/videocam:") if a["mode"] == "video" else ("open_chat", ":material/chat:")
+                st.button(t(label), key=f"open_{a['id']}", type="primary", icon=icon, on_click=open_room, args=(a["room"],))
+                if not past:
+                    calendar_button(a, True)
+                st.button(t("cancel"), key=f"cancel_{a['id']}", on_click=cancel, args=(a["id"],))
 
 
 def cancel(appt_id):
@@ -499,14 +515,342 @@ def cancel(appt_id):
     S.pop("flash", None)
 
 
+# ---------- 채팅방과 화상방 ----------
+call = components.declare_component("call", path=str(Path(__file__).with_name("call")))
+CALL_KEYS = ["start", "end", "mic_on", "mic_off", "cam_on", "cam_off", "idle", "waiting", "connecting", "live", "failed", "left", "denied", "nocam", "cap_on", "cap_no"]
+
+
+def open_room(token):
+    S.room = token
+    go("room")
+
+
+def new_link(appt_id):
+    token = db.reset_room(S.sid, appt_id)
+    if token:
+        S.room = token
+        S.pop("joined", None)
+
+
+def join(appt_id, role):
+    name = " ".join(S.get("r_name", "").split())[:20]
+    S.join_bad = not name
+    if name:
+        S.r_as, S.joined = name, S.room
+        lang, conf = S.get("r_lang") or UI_TALK[L], ai_config()
+        db.set_member(appt_id, role, lang, bool(conf and S.get("r_ai")))
+        # 내가 오기 전에 상대가 쓴 글도 내 언어로 번역한다.
+        others = [m for m in db.messages(appt_id) if m["role"] != role and m["text"] and not m["spoken"]]
+        writer = db.members(appt_id).get("guest" if role == "host" else "host")
+        for m in others[-10:] if conf and writer and writer["ai"] else []:
+            if m["ai"] and m["ai"]["to"] != lang:
+                ai.help_later(conf, m["id"], m["text"], writer["lang"], lang)
+        db.add_message(appt_id, role, name, None)
+
+
+def hang_up():
+    """화면을 옮기면 화상 부품이 사라지므로, 통화가 끝났다고 상대에게 대신 알린다."""
+    mine, (role, a) = S.pop("signal", None), db.enter_room(S.room, S.sid)
+    if mine and mine.get("cid") and role in ("host", "guest"):
+        db.put_signal(a["id"], role, {"cid": mine["cid"], "bye": True})
+
+
+def finish():
+    hang_up()
+    go("review")
+
+
+def leave():
+    hang_up()
+    S.pop("joined", None)
+    go("appts")
+
+
+def link(**query):
+    u = urlsplit(st.context.url or "")
+    return f"{u.scheme}://{u.netloc}/?{urlencode({'lang': L, **query})}"
+
+
+def calendar_button(a, host):
+    """약속 5분 전 알림이 든 캘린더 파일. 만든 사람의 링크에는 본인 확인용 sid가 들어간다."""
+    title = t("cal_title_video" if a["mode"] == "video" else "cal_title_chat")
+    url = link(room=a["room"], sid=S.sid) if host else link(room=a["room"])
+    body = f"{url}\n{t('cal_private')}" if host else url
+    st.download_button(
+        t("cal_btn", n=ics.LEAD_MINUTES), ics.event(a["room"][:12], a["start"], SLOT, title, body, url), "gonggang.ics", "text/calendar",
+        key=f"cal_{a['id']}", icon=":material/event_available:", on_click="ignore",
+    )
+
+
+notify = components.declare_component("notify", path=str(Path(__file__).with_name("notify")))
+
+
+@st.fragment(run_every=20)
+def reminder():
+    """약속 5분 전부터 끝날 때까지 어느 화면에서나 알려 준다."""
+    now, items = datetime.now(timezone.utc), db.upcoming(S.sid)
+    for a in items:
+        if a["start"] - ics.LEAD <= now < a["start"] + SLOT and not (S.page == "room" and S.room == a["room"]):
+            minutes = -(-(a["start"] - now).total_seconds() // 60)
+            with st.container(key=f"soon_{a['id']}", horizontal=True, vertical_alignment="center"):
+                st.html(f'<b>{art.icon("clock")} {t("soon", n=int(minutes)) if minutes > 0 else t("soon_now")}</b>')
+                if st.button(t("open_video" if a["mode"] == "video" else "open_chat"), key=f"soonbtn_{a['id']}", type="primary", on_click=open_room, args=(a["room"],)):
+                    st.rerun()
+    notify(
+        items=[{"id": a["room"][:12], "start": a["start"].timestamp() * 1000, "title": t("soon", n=ics.LEAD_MINUTES), "body": clock(a["start"], HOME_TZ) + " KST"} for a in items],
+        lead=ics.LEAD_MINUTES * 60000, show=S.page in ("appts", "room") and bool(items),
+        text={"on": t("notify_on"), "ready": t("notify_ready", n=ics.LEAD_MINUTES), "blocked": t("notify_blocked")}, key="notify",
+    )
+
+
+def ice_servers():
+    """직접 연결 주소를 찾는 STUN 서버. Secrets에 [turn]이 있으면 중계 서버도 쓴다."""
+    servers = [{"urls": "stun:stun.l.google.com:19302"}]
+    try:
+        servers.append(dict(st.secrets["turn"]))
+    except (KeyError, FileNotFoundError):
+        pass
+    return servers
+
+
+def ai_config():
+    """AI 설정. 없으면 None이고, 번역과 교정 없이 대화만 한다."""
+    try:
+        conf = dict(st.secrets["ai"])
+        return conf if conf.get("api_key") else None
+    except (KeyError, FileNotFoundError):
+        return None
+
+
+def other_of(role):
+    return "guest" if role == "host" else "host"
+
+
+def reader_lang(a, role):
+    """상대가 읽을 언어. 아직 들어오지 않은 손님은 추천 상대의 나라 말로 짐작한다."""
+    them = db.members(a["id"]).get(other_of(role))
+    return them["lang"] if them else COUNTRY_TALK[PARTNERS[a["partner_id"]]["country"]] if role == "host" else "ko"
+
+
+def post_message(a, role):
+    text = (S.get("r_text") or "").strip()
+    if not text:
+        return
+    msg_id = db.add_message(a["id"], role, S.r_as, text)
+    S.chat_full = msg_id is None
+    me, conf = db.members(a["id"]).get(role), ai_config()
+    if msg_id and conf and me and me["ai"] and any(c.isalpha() for c in text):
+        ai.help_later(conf, msg_id, text, me["lang"], reader_lang(a, role))
+
+
+def both_agree(a):
+    people = db.members(a["id"])
+    return bool(ai_config()) and len(people) == 2 and all(p["ai"] for p in people.values())
+
+
+def save_speech(a, role, said):
+    """화상 부품이 보낸 말의 글자 기록. 브라우저에서 온 값이라 모양을 확인하고 저장한다."""
+    for x in said if isinstance(said, list) else []:
+        if isinstance(x, dict) and isinstance(x.get("id"), (int, float)) and isinstance(x.get("text"), str) and x["id"] > S.get("said_last", 0):
+            S.said_last = x["id"]
+            if x["text"].strip():
+                db.add_message(a["id"], role, S.r_as, x["text"].strip(), spoken=True)
+
+
+@st.fragment(run_every=2)
+def call_box(token):
+    role, a = db.enter_room(token, S.sid)
+    if role not in ("host", "guest"):
+        return
+    speech = ""
+    if both_agree(a):
+        langs = list(dict.fromkeys([reader_lang(a, role), db.members(a["id"])[role]["lang"], "en"]))
+        speech = TALK_LANGS[st.radio(t("speak_lang"), langs, format_func=lambda x: TALK_LANGS[x][0], horizontal=True, key="speak") or langs[0]][1]
+    elif ai_config():
+        st.caption(t("speak_both"))
+    mine = call(role=role, remote=db.get_signal(a["id"], other_of(role)), ice=ice_servers(), speech=speech, text={k: t(f"call_{k}") for k in CALL_KEYS}, key=f"call_{token}", default=None)
+    if isinstance(mine, dict):
+        said = mine.pop("said", None)
+        if speech:
+            save_speech(a, role, said)
+        if mine != S.get("signal"):
+            S.signal = mine
+            db.put_signal(a["id"], role, mine)
+
+
+def bubble(m, role, my_lang):
+    """대화 한 줄. 상대 글은 번역을 크게, 원문을 작게 보여 준다. 교정은 쓴 사람에게만 보인다."""
+    at, help_, mine = local(datetime.fromtimestamp(m["at"], timezone.utc), HOME_TZ), m["ai"] or {}, m["role"] == role
+    state, main, extra = help_.get("state"), m["text"], ""
+    if state == "wait" and datetime.now(timezone.utc).timestamp() - help_["at"] > ai.WAIT_SECONDS:
+        state = "fail"
+    if state in ("wait", "fail"):
+        extra = f'<i>{t(f"ai_{state}")}</i>'
+    elif state == "ok" and mine:
+        extra = f'<i>→ {esc(help_["translation"])}</i>' if help_["translation"] else ""
+        if help_["corrected"]:
+            extra += f'<div class="fix"><b>{t("ai_fix")}</b>{esc(help_["corrected"])}<br><small>{esc(help_["why"])}</small></div>'
+    elif state == "ok" and help_["translation"] and help_["to"] == my_lang:
+        main, extra = help_["translation"], f'<i>{esc(m["text"])}</i>'
+    mic = "🎤 " if m["spoken"] else ""
+    return f'<div class="{"me" if mine else "you"}"><small>{mic}{esc(m["name"])} · {at:%H:%M}</small><span>{esc(main)}</span>{extra}</div>'
+
+
+@st.fragment(run_every=2)
+def chat_box(token):
+    role, a = db.enter_room(token, S.sid)
+    if role not in ("host", "guest"):
+        st.error(t("room_gone"))
+        return
+    rows, my_lang = [], db.members(a["id"]).get(role, {}).get("lang")
+    for m in db.messages(a["id"]):
+        if m["text"] is None:
+            rows.append(f'<p class="sys">{t("joined", name=esc(m["name"]))}</p>')
+        else:
+            rows.append(bubble(m, role, my_lang))
+    # 최신 글이 늘 아래에 보이도록 거꾸로 쌓는다.
+    st.html(f'<div class="gg-chat" role="log">{"".join(reversed(rows))}</div>')
+    st.chat_input(t("chat_ph"), key="r_text", max_chars=db.MAX_TEXT, on_submit=post_message, args=(a, role))
+    if S.get("chat_full"):
+        st.error(t("chat_full"))
+
+
+def invite_card(role, a, p):
+    if role == "host":
+        with st.container(key="invite_card"):
+            st.html(f'<b>{t("invite")}</b><p class="gg-sub" style="font-size:14px">{t("invite_note", name=p["name"])}</p>')
+            st.code(link(room=S.room), language=None, wrap_lines=True)
+            st.button(t("new_link"), key="new_link", on_click=new_link, args=(a["id"],))
+    if a["start"] > datetime.now(timezone.utc):
+        calendar_button(a, role == "host")
+
+
+def room_page():
+    role, a = db.enter_room(S.room, S.sid)
+    if role not in ("host", "guest"):
+        page_title("room_title", "room_full" if role == "full" else "room_gone")
+        return
+    p, video = PARTNERS[a["partner_id"]], a["mode"] == "video"
+    st.button(t("leave"), key="leave", icon=":material/arrow_back:", on_click=leave)
+    page_title("room_video" if video else "room_chat", "room_sub")
+    st.html(f'<div class="gg-time">{art.icon("clock")}<b>{fmt_date(local(a["start"], HOME_TZ), L)}</b>{side(a["start"], HOME_TZ, "kr")}<em>=</em>{side(a["start"], p["tz"], p["country"])}</div>')
+    if S.get("joined") != S.room:
+        invite_card(role, a, p)
+        with st.container(key="join_card"):
+            if "r_name" not in S:
+                S.r_name = S.get("nick", "")
+            st.text_input(t("show_name"), key="r_name", max_chars=20, placeholder=t("nick_ph"))
+            st.caption(t("join_note_video", n=db.CHAT_HOURS) if video else t("join_note", n=db.CHAT_HOURS))
+            if ai_config():
+                st.selectbox(t("ai_lang"), list(TALK_LANGS), index=list(TALK_LANGS).index(UI_TALK[L]), format_func=lambda x: TALK_LANGS[x][0], key="r_lang")
+                st.checkbox(t("ai_agree"), key="r_ai")
+                st.caption(t("ai_note") + (" " + t("ai_note_video") if video else ""))
+            else:
+                st.caption(t("ai_off"))
+            st.button(t("join"), key="join", type="primary", on_click=join, args=(a["id"], role))
+            if S.get("join_bad"):
+                st.error(t("name_need"))
+        return
+    if video:
+        st.caption(f':material/wifi: {t("wifi")}')
+        left, right = st.columns([3, 2])
+        with left:
+            call_box(S.room)
+        with right:
+            chat_box(S.room)
+    else:
+        chat_box(S.room)
+    if ai_config():
+        st.button(t("rev_btn"), key="review", type="primary", icon=":material/school:", on_click=finish)
+    invite_card(role, a, p)
+
+
+def same(a, b):
+    """띄어쓰기, 문장 부호, 대소문자는 빼고 비교한다."""
+    a, b = ("".join(c for c in unicodedata.normalize("NFKC", x).casefold() if unicodedata.category(c)[0] in "LMN") for x in (a, b))
+    return a == b
+
+
+def make_review(conf, a, role, lang, talk):
+    """성공하면 True. 화면을 건드리기 전에 저장해, 도중에 새로 고쳐도 다시 만들지 않는다."""
+    lines = [{"who": "learner" if m["role"] == role else "partner", "text": m["text"], "spoken": bool(m["spoken"])} for m in talk]
+    try:
+        db.put_review(a["id"], role, talk[-1]["id"], lang, ai.review(conf, lines, lang))
+        return True
+    except ai.Unavailable as e:
+        print("ai review failed:", e)
+        return False
+
+
+def review_text(r):
+    parts = [t("rev_summary"), r["summary"]]
+    for title, items in (
+        ("rev_fix", [f'{m["original"]}\n→ {m["corrected"]}\n{m["why"]}' for m in r["mistakes"]]),
+        ("rev_sound", [f'{s["likely"]} ({t("rev_heard", x=s["heard"])})\n{s["tip"]}' for s in r["sounds"]]),
+        ("rev_phrases", [f'{x["phrase"]} - {x["meaning"]}' for x in r["phrases"]]),
+    ):
+        parts += ["", t(title), *items] if items else []
+    return "\n".join([*parts, "", t("rev_note")])
+
+
+def review_page():
+    role, a = db.enter_room(S.room, S.sid)
+    st.button(t("rev_back"), key="rev_back", icon=":material/arrow_back:", on_click=go, args=("room",))
+    page_title("rev_title", "rev_sub")
+    if role not in ("host", "guest"):
+        st.error(t("room_gone"))
+        return
+    conf, people = ai_config(), db.members(a["id"])
+    if not conf or not people.get(role, {}).get("ai"):
+        st.info(t("rev_need"))
+        return
+    lang = people[role]["lang"]
+    talk = [m for m in db.messages(a["id"]) if m["text"] and people.get(m["role"], {}).get("ai")]
+    saved = db.get_review(a["id"], role)
+    if not saved and not any(m["role"] == role for m in talk):
+        st.info(t("rev_none"))
+        return
+    again = talk and saved and saved["last"] < talk[-1]["id"] and st.button(t("rev_more"), key="rev_more", icon=":material/refresh:")
+    if not saved or again:
+        with st.spinner(t("rev_making")):
+            done = make_review(conf, a, role, lang, talk)
+        if done:
+            st.rerun()
+        st.error(t("rev_fail"))
+        if not saved:
+            st.button(t("rev_retry"), key="rev_retry")
+            return
+    r = saved["data"]
+    with st.container(key="rev_summary"):
+        st.html(f'<h3>{t("rev_summary")}</h3><p>{esc(r["summary"])}</p>')
+    with st.container(key="rev_fix"):
+        st.html(f'<h3>{t("rev_fix")}</h3>' + ("" if r["mistakes"] else f'<p>{t("rev_nofix")}</p>'))
+        for i, m in enumerate(r["mistakes"]):
+            st.html(f'<p class="wrong">{i + 1}. {esc(m["original"])}</p>')
+            answer = st.text_input(t("rev_try"), key=f"fix_{a['id']}_{saved['last']}_{i}", max_chars=db.MAX_TEXT)
+            if answer.strip():
+                (st.success if same(answer, m["corrected"]) else st.warning)(t("rev_ok" if same(answer, m["corrected"]) else "rev_no"))
+            with st.expander(t("rev_show")):
+                st.html(f'<p><b>{esc(m["corrected"])}</b></p><p>{esc(m["why"])}</p>')
+    for key, title, items in (
+        ("rev_sound", "rev_sound", [(s["likely"], f'{t("rev_heard", x=s["heard"])} · {s["tip"]}') for s in r["sounds"]]),
+        ("rev_phrases", "rev_phrases", [(x["phrase"], x["meaning"]) for x in r["phrases"]]),
+    ):
+        if items:
+            with st.container(key=key):
+                st.html(f"<h3>{t(title)}</h3>" + "".join(f"<p><b>{esc(x)}</b><br>{esc(y)}</p>" for x, y in items))
+    st.caption(t("rev_note"))
+    st.download_button(t("rev_save"), review_text(r), "gonggang-review.txt", key="rev_save", icon=":material/download:", on_click="ignore")
+
+
 def cards_page():
     page_title("cards_title", "cards_sub")
-    country = st.pills(t("phrase_lang"), list(PHRASE_LANGS), format_func=lambda c: PHRASE_LANGS[c][L], key="phrase_country") or "jp"
+    country = st.pills(t("phrase_lang"), list(PHRASE_LANGS), format_func=lambda c: PHRASE_LANGS[c][L], key="phrase_country", default="kr") or "kr"
     st.html(f'<div class="gg-cards three">{"".join(talk_card(c, country) for c in CARDS)}</div>')
 
 
 def privacy_notice():
-    lines = "".join(f"<p>{t(k, n=db.KEEP_DAYS)}</p>" for k in ("priv_items", "priv_use", "priv_keep", "priv_where", "priv_rights", "priv_law"))
+    lines = "".join(f"<p>{t(k, n=db.CHAT_HOURS if k == 'priv_talk' else db.KEEP_DAYS)}</p>" for k in ("priv_items", "priv_talk", *(["priv_ai"] if ai_config() else []), "priv_use", "priv_keep", "priv_where", "priv_rights", "priv_law"))
     st.html(f'<section class="gg-priv"><h3>{t("priv_title")}</h3>{lines}</section>')
 
 
@@ -516,7 +860,7 @@ def footer():
 
 # ---------- 그리기 ----------
 css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
-current = "match" if S.page == "book" else S.page
+current = {"book": "match", "room": "appts", "review": "appts"}.get(S.page, S.page)
 css += f".st-key-nav_{current} button p{{color:#1597DB!important;font-weight:800!important}}.st-key-nav_{current} button{{box-shadow:inset 0 -3px 0 -0px #29B6F6!important;border-radius:0!important}}"
 css += f":root{{--font:{FONTS[L]};--wb:{'keep-all' if L == 'ko' else 'normal'}}}"
 # 언어 선택 상자는 글자만 넣을 수 있어 국기 그림은 CSS로 붙인다. (이모지 국기는 윈도우에서 글자로 보인다)
@@ -525,6 +869,7 @@ for i, code in enumerate(LANGS, 1):
     css += f'body:has(.st-key-langbox [aria-expanded="true"]) [data-testid="stSelectboxVirtualDropdown"] li:nth-child({i})::before{{background-image:url("{art.flag_uri(LANG_FLAGS[code])}")}}'
 st.html(f"<style>{css}</style>")
 topbar()
+reminder()
 if S.page == "home":
     hero()
     main_grid()
@@ -536,6 +881,10 @@ elif S.page == "book":
     booking_page()
 elif S.page == "appts":
     appointments_page()
+elif S.page == "room":
+    room_page()
+elif S.page == "review":
+    review_page()
 else:
     cards_page()
 footer()

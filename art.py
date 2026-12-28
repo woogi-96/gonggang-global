@@ -86,48 +86,6 @@ def avatar(i):
     return _img(_svg(100, 100, f'<rect width="100" height="100" fill="{bg}"/>{s}'), "gg-avatar")
 
 
-def _student(x, y, k, shirt, bag, hair, long=False, flip=False):
-    """배낭을 메고 손을 흔드는 학생."""
-    sx = -k if flip else k
-    g = f'<g transform="translate({x} {y}) scale({sx} {k})">'
-    g += f'<path d="M17 0L31 -40" stroke="{shirt}" stroke-width="13" stroke-linecap="round"/><path d="M31 -42l3 -10" stroke="#FBCFB0" stroke-width="9" stroke-linecap="round"/><circle cx="35" cy="-57" r="7" fill="#FBCFB0"/>'
-    g += f'<path d="M-24 62V8q0-20 22-20T21 8v54z" fill="{shirt}"/><path d="M-22 6q-10 6-9 34l14 14" stroke="{shirt}" stroke-width="11" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-    g += f'<rect x="-19" y="2" width="33" height="46" rx="12" fill="{bag}"/><rect x="-13" y="25" width="21" height="15" rx="5" fill="#fff" opacity=".28"/><path d="M-9 2q6-9 13 0" stroke="{bag}" stroke-width="4" fill="none"/>'
-    if long:
-        g += f'<path d="M-21 -32q0-22 19-22t19 22v26q-19 9-38 0z" fill="{hair}"/>'
-    g += '<rect x="-7" y="-20" width="11" height="13" fill="#F0BD9A"/><circle cx="0" cy="-33" r="17" fill="#FBCFB0"/>'
-    g += f'<path d="M-19 -30q-3-26 19-26 19 0 18 18-9 2-15-6-4 11-14 9-2 8-8 5z" fill="{hair}"/>'
-    g += '<circle cx="5" cy="-32" r="1.8" fill="#2A2430"/><circle cx="13" cy="-32" r="1.8" fill="#2A2430"/><path d="M4 -25q5 5 9 0" stroke="#C4574F" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="2" cy="-27" r="2.6" fill="#F7A58F" opacity=".6"/>'
-    return g + "</g>"
-
-
-def _leaf(x, y, rot, k, color):
-    return f'<g transform="translate({x} {y}) rotate({rot}) scale({k})"><path d="M0 0C-20-22-18-62 0-88 18-62 20-22 0 0z" fill="{color}"/><path d="M0 0V-72M0-22l-9-9M0-22l9-9M0-42l-8-8M0-42l8-8" stroke="#fff" stroke-width="1.6" opacity=".7" fill="none"/></g>'
-
-
-@lru_cache(None)
-def hero():
-    b = ('<defs><radialGradient id="o" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#E9F7FF"/><stop offset=".55" stop-color="#A9DBFA"/><stop offset="1" stop-color="#6DBDF2"/></radialGradient>'
-         '<linearGradient id="l" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#B8F0DB"/><stop offset="1" stop-color="#5FD3B5"/></linearGradient>'
-         '<clipPath id="c"><circle cx="310" cy="190" r="138"/></clipPath><clipPath id="f"><path d="M0 0H640V318Q310 372 0 318z"/></clipPath></defs>')
-    b += '<path d="M20 330Q0 240 80 232q40-70 110-30 60-60 150-40 90-60 160 6 110-20 118 78 20 60-14 84z" fill="#D3ECFB" opacity=".75"/>'
-    b += '<g clip-path="url(#f)"><circle cx="310" cy="190" r="138" fill="url(#o)"/><g clip-path="url(#c)" fill="url(#l)">'
-    b += '<path d="M196 110q30-46 88-56 26 10 8 26-16 6-10 20-22 8-20 26-16 4-24 22-26 6-42-38z"/><path d="M306 62q50-14 96 24 34 34 40 78-24 12-40-6-10 18-26 8 0-22-20-22-10 14-24 4 4-20-14-24-20-6-14-26 12-8 2-36z"/>'
-    b += '<path d="M216 178q34-14 60 12 20 6 12 30-18 14-20 42-18 28-32 2-4-26-20-42-10-26 0-44z"/><path d="M348 222q30-16 58 6 18 20 2 38-34 12-58-8-12-20-2-36z"/></g>'
-    b += '<circle cx="310" cy="190" r="137" fill="none" stroke="#fff" stroke-width="2.5" opacity=".8"/><ellipse cx="258" cy="106" rx="34" ry="13" fill="#fff" opacity=".35" transform="rotate(-32 258 106)"/>'
-    b += _leaf(66, 330, -26, 1.15, "#8ADFC6") + _leaf(94, 334, 6, 1.35, "#A9E8D5") + _leaf(40, 334, -52, .9, "#B9E3F8")
-    b += _leaf(590, 330, 24, 1.1, "#A9E8D5") + _leaf(612, 336, 50, .85, "#8ADFC6")
-    b += _student(158, 268, 1.02, "#B9C9F7", "#FFC14D", "#2C2430", True)
-    b += _student(424, 262, 1.12, "#FFCB57", "#F2A92E", "#2C2430", True, True)
-    b += _student(494, 256, 1.12, "#F4F8FF", "#3D6FB6", "#1F2433")
-    b += _student(562, 248, 1.2, "#3FA6DC", "#2B6CA8", "#2A2028") + "</g>"
-    b += '<g fill="none" stroke="#6FC3F2" stroke-width="2.4" stroke-dasharray="2 7" stroke-linecap="round"><path d="M112 74Q230-34 360 58"/><path d="M200 48Q350-30 520 96"/><path d="M20 128q14-52 52-74"/></g>'
-    b += '<path d="M52 44l44-22-16 40-10-13z" fill="#7CC8F5"/><path d="M96 22L70 49l-2 14-5-16z" fill="#4FAFEA"/>'
-    b += '<path d="M588 34q3 14 14 17-11 3-14 17-3-14-14-17 11-3 14-17z" fill="#FFD56B"/><path d="M566 66q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7z" fill="#FFE29A"/>'
-    b += '<circle cx="112" cy="74" r="5" fill="#29B6F6"/><circle cx="520" cy="96" r="5" fill="#26C6A2"/>'
-    return _img(_svg(640, 350, b), "gg-hero-img")
-
-
 _ICONS = {
     "user": '<circle cx="12" cy="8" r="4.2" fill="{c}" stroke="none"/><path d="M4 20.5c0-5 3.5-7.3 8-7.3s8 2.3 8 7.3z" fill="{c}" stroke="none"/>',
     "spark": '<path d="M11 3q1.6 7.400 8 9-6.400 1.600-8 9-1.600-7.400-8-9 6.400-1.600 8-9z" fill="{c}" stroke="none"/><path d="M19 2.500q.6 2.700 3 3.300-2.400.6-3 3.300-.6-2.700-3-3.300 2.400-.6 3-3.300z" fill="{c}" stroke="none"/>',

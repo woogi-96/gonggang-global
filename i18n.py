@@ -3,10 +3,17 @@ test_app.py가 모든 문구에 네 언어가 있는지 검사한다.
 
 [생성형 AI 사용 공개]
 - 번역과 대화 카드(주제·표현)는 생성형 AI(Anthropic Claude)로 미리 작성해 고정해 둔 것이다.
-- 앱은 실행 중에 번역이나 문장을 새로 만들지 않는다. 원어민 검수는 거치지 않았다.
+- 원어민 검수는 거치지 않았다. 실행 중에 AI가 만드는 번역과 교정은 ai.py에서 처리한다.
 """
 LANG_FLAGS = {"ko": "kr", "zh": "cn", "en": "us", "ja": "jp"}
 LANGS = {"ko": "한국어", "zh": "中文", "en": "English", "ja": "日本語"}
+# 대화에 쓰는 언어: 화면에 보일 이름, 음성 인식에 넘기는 코드
+TALK_LANGS = {
+    "ko": ("한국어", "ko-KR"), "ja": ("日本語", "ja-JP"), "zh-Hans": ("中文（简体）", "zh-CN"), "zh-Hant": ("中文（繁體）", "zh-TW"),
+    "vi": ("Tiếng Việt", "vi-VN"), "th": ("ไทย", "th-TH"), "en": ("English", "en-US"),
+}
+UI_TALK = {"ko": "ko", "zh": "zh-Hans", "en": "en", "ja": "ja"}
+COUNTRY_TALK = {"kr": "ko", "jp": "ja", "cn": "zh-Hans", "tw": "zh-Hant", "vn": "vi", "th": "th"}
 
 
 def _t(ko, zh, en, ja):
@@ -22,15 +29,15 @@ TEXT = {
     "nav_appts": _t("내 약속", "我的预约", "My meetups", "予定"),
     "nav_cards": _t("대화카드", "对话卡", "Talk cards", "会話カード"),
     # 제목 영역
-    "hero_badge": _t("자매대학 학생끼리, 공강 30분 교류 매칭", "姐妹院校学生的30分钟空课交流", "30-minute exchanges between sister universities", "姉妹校の学生同士、空きコマ30分の交流"),
+    "hero_badge": _t("글로벌 화상 친구 매칭", "全球视频交友匹配", "Global video friend matching", "グローバル ビデオ友だちマッチング"),
+    "hero_go": _t("지금 친구 만나기", "现在认识朋友", "Meet a friend now", "今すぐ友だちに会う"),
+    "hero_about": _t("서비스 소개 보기", "查看服务介绍", "About the service", "サービス紹介を見る"),
+    "match_pts": _t("매칭 {n}점", "匹配 {n}分", "Match {n}", "マッチ {n}点"),
     "hero_1": _t("공강 30분,", "空课30分钟，", "A 30-minute break,", "空きコマ30分、"),
     "hero_2": _t("세계 친구", "世界各地的朋友", "friends worldwide", "世界の友だち"),
     "hero_pre": _t("", "遇见", "meet ", ""),
     "hero_3": _t("와 만나요", "", "", "に会おう"),
     "hero_sub": _t("자매대학 학생끼리, 서로 가능한 30분을 바로 잡아주는 교류 매칭 서비스", "为姐妹院校的学生快速找到彼此都有空的30分钟", "Sister-university students find a 30-minute slot that works for both, right away", "姉妹校の学生同士が、お互いに空いている30分をすぐに見つけられる交流マッチング"),
-    "chip_30": _t("30분 가벼운 만남", "轻松聊30分钟", "Easy 30-minute chats", "気軽な30分"),
-    "chip_interest": _t("관심사로 찾는 친구", "按兴趣找朋友", "Matched by interests", "趣味でつながる"),
-    "chip_tz": _t("시차 자동 계산", "自动换算时差", "Time zones handled", "時差を自動計算"),
     # 프로필
     "profile_title": _t("내 프로필", "我的资料", "My profile", "マイプロフィール"),
     "profile_sub": _t("매칭에 필요한 정보를 입력해요", "填写匹配所需的信息", "Tell us what we need to match you", "マッチングに必要な情報を入力"),
@@ -104,6 +111,85 @@ TEXT = {
     "priv_where": _t("저장 위치: 미국에 있는 Streamlit Community Cloud 서버에서 처리되므로 정보가 국외로 이전됩니다.", "存储地点：由位于美国的Streamlit Community Cloud服务器处理，因此信息会传输至境外。", "Where: data is processed on Streamlit Community Cloud servers in the United States, so it is transferred across borders.", "保存場所：米国にあるStreamlit Community Cloudのサーバーで処理されるため、情報は国外に移転されます。"),
     "priv_rights": _t("이용자 권리: 로그인한 뒤 언제든지 프로필을 확인, 수정, 삭제할 수 있습니다.", "用户权利：登录后可随时查看、修改或删除资料。", "Your rights: after logging in you can view, change or delete your profile at any time.", "利用者の権利：ログイン後、いつでもプロフィールの確認・修正・削除ができます。"),
     "priv_law": _t("참고한 법률: 국내 「개인정보 보호법」, 국외 EU GDPR, 일본·대만·태국·베트남·중국의 개인정보 보호 법률. 이 안내는 시연용 초안이며 법률 검토나 준수 인증을 받은 것이 아닙니다.", "参考法律：韩国《个人信息保护法》，以及欧盟GDPR和日本、台湾、泰国、越南、中国的个人信息保护法律。本说明为演示用草案，未经法律审查或合规认证。", "Laws considered: Korea's Personal Information Protection Act, the EU GDPR, and the data protection laws of Japan, Taiwan, Thailand, Vietnam and China. This notice is a draft for the demo and has not been legally reviewed or certified.", "参考にした法律：韓国の個人情報保護法、EUのGDPR、日本・台湾・タイ・ベトナム・中国の個人情報保護に関する法律。この案内はデモ用の草案で、法的な審査や認証は受けていません。"),
+    "open_chat": _t("채팅방 열기", "打开聊天室", "Open chat room", "チャットルームを開く"),
+    "open_video": _t("화상방 열기", "打开视频房间", "Open video room", "ビデオルームを開く"),
+    "room_title": _t("대화방", "对话房间", "Meetup room", "会話ルーム"),
+    "room_chat": _t("채팅방", "聊天室", "Chat room", "チャットルーム"),
+    "room_video": _t("화상방", "视频房间", "Video room", "ビデオルーム"),
+    "room_sub": _t("두 사람만 들어올 수 있어요. 시연용이라 약속 시간이 아니어도 열려 있어요.", "仅限两人进入。演示版在约定时间之外也可使用。", "Only two people can enter. For the demo, the room is open at any time.", "2人だけが入れます。デモ版のため、約束の時間以外でも使えます。"),
+    "room_full": _t("이미 두 사람이 들어온 방이에요. 초대한 사람에게 새 링크를 부탁해 주세요.", "房间已有两人。请向邀请者索取新链接。", "Two people are already in this room. Ask the person who invited you for a new link.", "すでに2人が入っています。招待した人に新しいリンクをもらってください。"),
+    "room_gone": _t("방을 찾을 수 없어요. 링크가 바뀌었거나 약속이 취소됐어요.", "找不到房间。链接可能已更换，或预约已取消。", "This room was not found. The link was changed or the meetup was cancelled.", "ルームが見つかりません。リンクが変わったか、約束がキャンセルされました。"),
+    "leave": _t("방 나가기", "离开房间", "Leave room", "ルームを出る"),
+    "invite": _t("초대 링크", "邀请链接", "Invite link", "招待リンク"),
+    "invite_note": _t("{name}은(는) 가상 인물이라 답하지 않아요. 친구에게 이 링크를 보내면 함께 대화할 수 있어요. 링크를 아는 사람은 누구나 들어올 수 있으니 믿을 수 있는 사람에게만 보내세요.", "{name}是虚构人物，不会回复。把此链接发给朋友即可一起对话。任何拥有链接的人都能进入，请只发给信任的人。", "{name} is fictional and will not reply. Send this link to a friend to talk together. Anyone with the link can enter, so share it only with someone you trust.", "{name}は架空の人物なので返信しません。友だちにこのリンクを送ると一緒に話せます。リンクを知っている人は誰でも入れるので、信頼できる人にだけ送ってください。"),
+    "new_link": _t("링크 새로 만들기 (대화도 지워져요)", "生成新链接（对话将被删除）", "Make a new link (clears the chat)", "リンクを作り直す（会話も消えます）"),
+    "show_name": _t("방에서 쓸 이름", "房间内显示的名字", "Name to show in the room", "ルームで使う名前"),
+    "name_need": _t("이름을 입력해 주세요.", "请输入名字。", "Enter a name.", "名前を入力してください。"),
+    "join": _t("들어가기", "进入", "Join", "入る"),
+    "join_note": _t("들어가면 이름과 채팅 글이 미국 서버에 저장돼요. 약속이 끝나고 {n}시간이 지나면 삭제 대상이 돼요. 연락처 같은 개인정보는 적지 마세요.", "进入后，名字和聊天内容将保存在美国服务器，约定结束{n}小时后列为删除对象。请勿填写联系方式等个人信息。", "When you join, your name and messages are stored on a server in the United States. They are due for deletion {n} hours after the meetup ends. Please don't share contact details.", "入ると、名前とメッセージが米国のサーバーに保存され、約束の終了から{n}時間後に削除の対象になります。連絡先などの個人情報は書かないでください。"),
+    "join_note_video": _t("영상과 소리는 저장하지 않아요. 두 기기가 직접 연결되므로 상대 기기와 연결용 Google 서버에 IP 주소가 전달돼요. 이름과 채팅 글은 미국 서버에 저장되고, 약속이 끝나고 {n}시간이 지나면 삭제 대상이 돼요.", "不保存视频和声音。两台设备直接连接，因此IP地址会传给对方设备和用于连接的Google服务器。名字和聊天内容保存在美国服务器，约定结束{n}小时后列为删除对象。", "Video and sound are not stored. The two devices connect directly, so your IP address is shared with the other device and a Google server used to set up the call. Your name and messages are stored in the United States and are due for deletion {n} hours after the meetup ends.", "映像と音声は保存されません。2台の端末が直接つながるため、IPアドレスが相手の端末と接続用のGoogleサーバーに伝わります。名前とメッセージは米国のサーバーに保存され、約束の終了から{n}時間後に削除の対象になります。"),
+    "joined": _t("{name}님이 들어왔어요", "{name}进入了房间", "{name} joined", "{name}さんが入りました"),
+    "chat_ph": _t("메시지를 입력하세요", "输入消息", "Type a message", "メッセージを入力"),
+    "chat_full": _t("이 방에는 메시지를 더 쓸 수 없어요. 링크를 새로 만들어 주세요.", "此房间的消息已达上限，请生成新链接。", "This room has reached its message limit. Please make a new link.", "このルームのメッセージ数が上限に達しました。リンクを作り直してください。"),
+    "call_start": _t("카메라 켜고 시작", "打开摄像头并开始", "Turn on camera and start", "カメラをオンにして開始"),
+    "call_end": _t("통화 끝내기", "结束通话", "End call", "通話を終了"),
+    "call_mic_on": _t("마이크 켜기", "打开麦克风", "Unmute", "マイクをオン"),
+    "call_mic_off": _t("마이크 끄기", "关闭麦克风", "Mute", "マイクをオフ"),
+    "call_cam_on": _t("카메라 켜기", "打开摄像头", "Camera on", "カメラをオン"),
+    "call_cam_off": _t("카메라 끄기", "关闭摄像头", "Camera off", "カメラをオフ"),
+    "call_idle": _t("두 사람이 모두 시작을 누르면 연결돼요", "双方都点击开始后即可连接", "The call connects when both of you press start", "2人とも開始を押すとつながります"),
+    "call_waiting": _t("상대를 기다리고 있어요", "正在等待对方", "Waiting for the other person", "相手を待っています"),
+    "call_connecting": _t("연결하고 있어요", "正在连接", "Connecting", "接続しています"),
+    "call_live": _t("연결됐어요", "已连接", "Connected", "つながりました"),
+    "call_failed": _t("직접 연결하지 못했어요. 다른 와이파이로 바꾸거나 옆의 채팅을 이용해 주세요.", "无法直接连接。请更换Wi-Fi，或使用旁边的聊天。", "A direct connection was not possible. Try another Wi-Fi network or use the chat.", "直接接続できませんでした。別のWi-Fiに切り替えるか、チャットをご利用ください。"),
+    "call_left": _t("상대가 통화를 끝냈어요", "对方已结束通话", "The other person ended the call", "相手が通話を終了しました"),
+    "call_denied": _t("카메라와 마이크 사용을 허용해 주세요", "请允许使用摄像头和麦克风", "Please allow the camera and microphone", "カメラとマイクの使用を許可してください"),
+    "call_nocam": _t("카메라나 마이크를 쓸 수 없어요", "无法使用摄像头或麦克风", "The camera or microphone is not available", "カメラまたはマイクが使えません"),
+    "priv_talk": _t("대화: 채팅방에 쓴 이름과 글은 약속이 끝나고 {n}시간이 지나면 삭제 대상이 됩니다. 화상의 영상과 소리는 저장하지 않으며, 연결 과정에서 IP 주소가 상대 기기와 Google STUN 서버에 전달됩니다.", "对话：聊天室中的名字和内容在约定结束{n}小时后列为删除对象。不保存视频和声音；连接时，IP地址会传给对方设备和Google STUN服务器。", "Conversations: names and messages in a chat room are due for deletion {n} hours after the meetup ends. Video and sound are not stored. To set up a call, your IP address is shared with the other device and a Google STUN server.", "会話：チャットルームの名前とメッセージは、約束の終了から{n}時間後に削除の対象になります。ビデオの映像と音声は保存しません。接続の際、IPアドレスが相手の端末とGoogleのSTUNサーバーに伝わります。"),
+    "ai_lang": _t("내 모국어", "我的母语", "My native language", "私の母語"),
+    "ai_agree": _t("AI 도움 받기: 번역, 문장 교정, 대화 복습 (선택)", "使用AI帮助：翻译、纠错、对话复习（可选）", "Use AI help: translation, corrections and review (optional)", "AIサポートを使う：翻訳・添削・会話の復習（任意）"),
+    "ai_note": _t("동의하면 내가 쓴 글을 미국의 Anthropic(Claude)에 보내 처리해요. Anthropic은 글을 30일 동안 보관할 수 있어요. 동의하지 않아도 대화할 수 있어요.", "同意后，您写的内容会发送至美国的Anthropic（Claude）处理，Anthropic可能保存30天。不同意也可以对话。", "If you agree, what you write is sent to Anthropic (Claude) in the United States for processing. Anthropic may keep it for 30 days. You can still talk without this.", "同意すると、あなたが書いた文章は米国のAnthropic（Claude）に送られて処理されます。Anthropicは文章を30日間保管する場合があります。同意しなくても会話できます。"),
+    "ai_note_video": _t("화상에서는 두 사람이 모두 동의했을 때만 말을 글자로 바꿔요. 이때 소리가 브라우저 회사(Chrome은 Google, Safari는 Apple)로 전달될 수 있고, 글자는 방에 저장돼요.", "视频通话中，仅在双方都同意时才会把语音转成文字。此时声音可能传给浏览器公司（Chrome为Google，Safari为Apple），文字会保存在房间内。", "In a video call, speech is turned into text only if both of you agree. Sound may then be sent to your browser's maker (Google for Chrome, Apple for Safari), and the text is saved in the room.", "ビデオ通話では、2人とも同意した場合だけ話した内容を文字にします。その際、音声がブラウザの会社（ChromeはGoogle、SafariはApple）に送られることがあり、文字はルームに保存されます。"),
+    "ai_off": _t("AI 번역과 교정은 준비 중이에요.", "AI翻译和纠错功能正在准备中。", "AI translation and corrections are not set up yet.", "AI翻訳と添削は準備中です。"),
+    "ai_wait": _t("번역하고 있어요…", "正在翻译…", "Translating…", "翻訳中…"),
+    "ai_fail": _t("번역하지 못했어요", "翻译失败", "Translation unavailable", "翻訳できませんでした"),
+    "ai_fix": _t("이렇게 고쳐 보세요", "可以这样改", "Try this", "こう直してみましょう"),
+    "speak_lang": _t("지금 말하는 언어", "现在说的语言", "Language you are speaking", "今話している言語"),
+    "speak_both": _t("화상 요약과 복습은 두 사람이 모두 AI 도움에 동의하면 쓸 수 있어요.", "双方都同意使用AI帮助后，才能使用视频摘要和复习。", "Call summary and review work when both of you agree to AI help.", "ビデオの要約と復習は、2人ともAIサポートに同意すると使えます。"),
+    "call_cap_on": _t("말을 글자로 바꾸고 있어요", "正在把语音转成文字", "Turning speech into text", "話した内容を文字にしています"),
+    "call_cap_no": _t("이 브라우저에서는 말을 글자로 바꿀 수 없어요. Chrome이나 Safari를 써 주세요.", "此浏览器无法把语音转成文字，请使用Chrome或Safari。", "This browser cannot turn speech into text. Please use Chrome or Safari.", "このブラウザでは音声を文字にできません。ChromeかSafariを使ってください。"),
+    "rev_btn": _t("대화 마치고 복습하기", "结束对话并复习", "Finish and review", "会話を終えて復習する"),
+    "rev_title": _t("대화 복습", "对话复习", "Conversation review", "会話の復習"),
+    "rev_sub": _t("오늘 나눈 대화를 정리하고, 틀린 문장을 다시 써 보세요.", "回顾今天的对话，重新写一写出错的句子。", "Look back on your conversation and rewrite the sentences that need work.", "今日の会話を振り返り、間違えた文をもう一度書いてみましょう。"),
+    "rev_back": _t("방으로 돌아가기", "返回房间", "Back to the room", "ルームに戻る"),
+    "rev_none": _t("복습할 내 말이 아직 없어요. 대화를 나눈 뒤 다시 열어 주세요.", "还没有可复习的内容，请对话后再打开。", "There is nothing of yours to review yet. Come back after you have talked.", "復習できる発言がまだありません。会話のあとにもう一度開いてください。"),
+    "rev_need": _t("AI 도움에 동의한 사람만 복습할 수 있어요. 방에 다시 들어갈 때 선택해 주세요.", "仅同意使用AI帮助的人可以复习。请在重新进入房间时选择。", "Review is for people who agreed to AI help. You can choose it when you join the room again.", "復習はAIサポートに同意した人だけが使えます。ルームに入り直すときに選んでください。"),
+    "rev_making": _t("대화를 정리하고 있어요…", "正在整理对话…", "Preparing your review…", "会話をまとめています…"),
+    "rev_fail": _t("복습을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.", "无法生成复习内容，请稍后再试。", "We could not prepare your review. Please try again shortly.", "復習を作成できませんでした。しばらくしてからもう一度お試しください。"),
+    "rev_retry": _t("다시 시도", "重试", "Try again", "もう一度試す"),
+    "rev_more": _t("새 대화까지 넣어 다시 만들기", "加入新对话重新生成", "Update with the latest messages", "新しい会話も入れて作り直す"),
+    "rev_summary": _t("대화 요약", "对话摘要", "Summary", "会話の要約"),
+    "rev_fix": _t("다시 써 볼 문장", "需要重写的句子", "Sentences to fix", "書き直してみる文"),
+    "rev_nofix": _t("고칠 문장이 없어요. 잘했어요!", "没有需要修改的句子，做得很好！", "Nothing to fix. Well done!", "直す文はありません。よくできました！"),
+    "rev_try": _t("바르게 고쳐서 써 보세요", "请写出正确的句子", "Rewrite it correctly", "正しく書き直してみましょう"),
+    "rev_ok": _t("맞았어요!", "正确！", "Correct!", "正解です！"),
+    "rev_no": _t("정답과 조금 달라요. 정답과 비교해 보세요.", "与答案略有不同，请对照答案。", "Not quite the same. Compare it with the answer.", "答えと少し違います。答えと比べてみましょう。"),
+    "rev_show": _t("정답과 설명 보기", "查看答案和说明", "Show answer and explanation", "答えと説明を見る"),
+    "rev_sound": _t("발음을 확인해 볼 말", "需要确认发音的词", "Words to say again", "発音を確認したい言葉"),
+    "rev_heard": _t("‘{x}’(으)로 들렸어요", "听起来像“{x}”", "Heard as “{x}”", "「{x}」と聞こえました"),
+    "rev_phrases": _t("오늘의 표현", "今日表达", "Useful phrases", "今日の表現"),
+    "rev_note": _t("AI가 만든 내용이라 틀릴 수 있어요. 발음은 음성 인식 결과로 짐작한 것이고, 점수나 정식 평가가 아니에요.", "内容由AI生成，可能有误。发音提示是根据语音识别结果推测的，不是评分或正式评价。", "This was made by AI and may contain mistakes. Pronunciation hints are guesses from speech recognition, not a score.", "AIが作成した内容のため、間違いがある場合があります。発音は音声認識の結果からの推測で、採点や正式な評価ではありません。"),
+    "rev_save": _t("복습 내용 저장", "保存复习内容", "Save review", "復習内容を保存"),
+    "priv_ai": _t("AI 도움: 동의한 사람의 글만 번역, 교정, 복습을 위해 미국의 Anthropic에 보내며, Anthropic은 이를 30일 동안 보관할 수 있습니다. 화상에서는 두 사람이 모두 동의했을 때만 말을 글자로 바꾸고, 이때 소리가 브라우저 회사(Google, Apple 등)로 전달될 수 있습니다. 글자 기록과 복습 내용은 채팅 글과 같은 때에 삭제 대상이 됩니다.", "AI帮助：仅将同意者的文字发送至美国的Anthropic用于翻译、纠错和复习，Anthropic可能保存30天。视频通话中仅在双方都同意时把语音转成文字，此时声音可能传给浏览器公司（Google、Apple等）。文字记录和复习内容与聊天内容同时列为删除对象。", "AI help: only the text of people who agree is sent to Anthropic in the United States for translation, corrections and review. Anthropic may keep it for 30 days. In video calls, speech is turned into text only if both people agree, and sound may then be sent to the browser's maker (such as Google or Apple). Transcripts and reviews are due for deletion at the same time as chat messages.", "AIサポート：同意した人の文章だけを、翻訳・添削・復習のために米国のAnthropicに送ります。Anthropicはこれを30日間保管する場合があります。ビデオ通話では2人とも同意した場合だけ話した内容を文字にし、その際、音声がブラウザの会社（Google、Appleなど）に送られることがあります。文字の記録と復習内容は、チャットのメッセージと同じ時期に削除の対象になります。"),
+    "cal_btn": _t("캘린더에 추가 ({n}분 전 알림)", "添加到日历（提前{n}分钟提醒）", "Add to calendar ({n}-minute alert)", "カレンダーに追加（{n}分前に通知）"),
+    "cal_title_chat": _t("GongGang Global 30분 채팅", "GongGang Global 30分钟聊天", "GongGang Global 30-minute chat", "GongGang Global 30分チャット"),
+    "cal_title_video": _t("GongGang Global 30분 화상", "GongGang Global 30分钟视频", "GongGang Global 30-minute video call", "GongGang Global 30分ビデオ通話"),
+    "cal_private": _t("본인용 링크예요. 다른 사람에게 보내지 마세요.", "这是您本人的链接，请勿发给他人。", "This link is only for you. Please don't share it.", "ご本人用のリンクです。他の人に送らないでください。"),
+    "soon": _t("약속이 {n}분 뒤에 시작돼요", "约定将在{n}分钟后开始", "Your meetup starts in {n} min", "約束は{n}分後に始まります"),
+    "soon_now": _t("약속 시간이에요", "约定时间到了", "It's time for your meetup", "約束の時間です"),
+    "notify_on": _t("🔔 브라우저 알림 켜기", "🔔 开启浏览器通知", "🔔 Turn on browser alerts", "🔔 ブラウザ通知をオン"),
+    "notify_ready": _t("🔔 앱을 열어 두면 약속 {n}분 전에 알려 드려요", "🔔 保持应用打开，约定前{n}分钟会提醒您", "🔔 Keep the app open and we'll alert you {n} minutes before", "🔔 アプリを開いておくと、約束の{n}分前にお知らせします"),
+    "notify_blocked": _t("이 브라우저에서는 알림을 쓸 수 없어요. 캘린더에 추가해 주세요.", "此浏览器无法使用通知，请添加到日历。", "Alerts are not available in this browser. Please add the meetup to your calendar.", "このブラウザでは通知を使えません。カレンダーに追加してください。"),
     "err_school": _t("학교 이름을 입력해 주세요.", "请输入学校名称。", "Enter your university.", "大学名を入力してください。"),
     "err_interests": _t("관심사를 하나 이상 골라 주세요.", "请至少选择一个兴趣。", "Pick at least one interest.", "興味を1つ以上選んでください。"),
     "err_days": _t("가능한 요일을 하나 이상 골라 주세요.", "请至少选择一天。", "Pick at least one day.", "曜日を1つ以上選んでください。"),
@@ -115,7 +201,6 @@ TEXT = {
     "rec_count": _t("{n}명", "{n}人", "{n} found", "{n}人"),
     "overlap": _t("겹치는 시간", "重合时间", "Shared time", "重なる時間"),
     "book": _t("30분 약속 잡기", "预约30分钟", "Book 30 minutes", "30分の約束をする"),
-    "points": _t("{n}점", "{n}分", "{n}", "{n}点"),
     "points_detail": _t("관심사 {i} + 언어 {l}", "兴趣 {i} + 语言 {l}", "Interests {i} + level {l}", "興味 {i} + 語学 {l}"),
     "no_common": _t("공통 관심사 없음", "没有共同兴趣", "No shared interests", "共通の興味なし"),
     "stale": _t("프로필이 바뀌었어요. ‘매칭 찾기’를 누르면 새로 추천해요.", "资料已更改。点击“寻找匹配”获取新的推荐。", "Your profile changed. Press “Find matches” to refresh.", "プロフィールが変わりました。「マッチングを探す」を押すと更新されます。"),
@@ -147,7 +232,7 @@ TEXT = {
     "expired": _t("이미 지난 시간이에요. 매칭을 다시 찾아 주세요.", "该时间已过，请重新匹配。", "That time has passed. Please find matches again.", "その時間は過ぎています。もう一度マッチングを探してください。"),
     "cards_for": _t("이런 이야기로 시작해 보세요", "可以从这些话题开始", "Try starting with these", "こんな話題から始めてみよう"),
     "appts_title": _t("내 약속", "我的预约", "My meetups", "予定"),
-    "appts_sub": _t("확정한 30분 약속이에요. 시연용이라 실제 채팅방이나 화상 링크는 만들어지지 않아요.", "已确认的30分钟预约。演示版不会创建真实的聊天室或视频链接。", "Your confirmed 30-minute meetups. This demo does not create real chat rooms or video links.", "確定した30分の約束です。デモ版のため、実際のチャットルームやビデオリンクは作成されません。"),
+    "appts_sub": _t("확정한 30분 약속이에요. 방을 열어 초대 링크를 보내면 둘이 대화할 수 있어요.", "已确认的30分钟预约。打开房间并发送邀请链接，即可两人对话。", "Your confirmed 30-minute meetups. Open the room and share its invite link to talk.", "確定した30分の約束です。ルームを開いて招待リンクを送ると、2人で話せます。"),
     "appts_empty": _t("아직 약속이 없어요", "还没有预约", "No meetups yet", "まだ約束がありません"),
     "appts_empty_sub": _t("추천 상대와 30분 약속을 잡아 보세요.", "和推荐伙伴约30分钟吧。", "Book 30 minutes with a suggested partner.", "おすすめの相手と30分の約束をしてみましょう。"),
     "cancel": _t("약속 취소", "取消预约", "Cancel", "キャンセル"),
@@ -184,11 +269,6 @@ COUNTRIES = {
     "tw": _t("대만", "台湾", "Taiwan", "台湾"),
     "th": _t("태국", "泰国", "Thailand", "タイ"),
 }
-CITIES = {
-    "jp": _t("도쿄", "东京", "Tokyo", "東京"),
-    "vn": _t("하노이", "河内", "Hanoi", "ハノイ"),
-    "tw": _t("타이베이", "台北", "Taipei", "台北"),
-}
 WEEKDAYS = {
     "ko": list("월화수목금토일"),
     "zh": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
@@ -199,12 +279,12 @@ MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 
 # 표현 언어: 상대 국가 -> 언어 이름
 PHRASE_LANGS = {
-    "jp": _t("일본어", "日语", "Japanese", "日本語"),
-    "vn": _t("베트남어", "越南语", "Vietnamese", "ベトナム語"),
+    "kr": _t("한국어", "韩语", "Korean", "韓国語"),
     "cn": _t("중국어(간체)", "中文（简体）", "Chinese (Simplified)", "中国語（簡体字）"),
     "tw": _t("중국어(번체)", "中文（繁体）", "Chinese (Traditional)", "中国語（繁体字）"),
+    "jp": _t("일본어", "日语", "Japanese", "日本語"),
+    "vn": _t("베트남어", "越南语", "Vietnamese", "ベトナム語"),
     "th": _t("태국어", "泰语", "Thai", "タイ語"),
-    "kr": _t("한국어", "韩语", "Korean", "韓国語"),
 }
 
 # 미리 만든 대화 카드. q=주제 질문, m=표현의 뜻, p=상대 언어 표현
