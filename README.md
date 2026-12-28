@@ -200,16 +200,39 @@ password = "app password"
 
 Never commit this file.
 
+### Permanent storage with Supabase (needed before opening to real students)
+
+Without this setting the app keeps its data in a local SQLite file, which a hosting server can erase when it restarts. With it, everything is stored in a Supabase (Postgres) database.
+
+1. Create a project at [supabase.com](https://supabase.com) and keep the database password.
+2. Press **Connect** at the top of the project page, choose **Transaction pooler**, and copy the connection string. Do not use the direct connection: on the free plan it needs IPv6.
+3. Add this to the same secrets file. Leave `[YOUR-PASSWORD]` in the address as it is and put the password on its own line, so special characters need no conversion.
+
+```toml
+[database]
+url = "postgresql://postgres.abcdefgh:[YOUR-PASSWORD]@aws-0-region.pooler.supabase.com:6543/postgres"
+password = "database password"
+```
+
+The app creates its tables by itself on the first start. They go into a separate `gonggang` schema, which Supabase's automatic public API does not expose by default, with row level security switched on. Connections always use encryption.
+
+If the address is set but the database cannot be reached, the app shows a notice instead of quietly switching to the local file. Existing SQLite data is not copied over.
+
+On the free plan, Supabase pauses a project after a week without activity and does not include backups.
+
+To run the tests against Postgres, set `DATABASE_URL` and a `DATABASE_SCHEMA` whose name ends in `_test`. The tests delete everything in that schema.
+
 ## Project structure
 
-Built with Streamlit, SQLite and Python. Matching, booking, chat and video use no paid API. Only the optional AI features do.
+Built with Python, Streamlit, and SQLite or Postgres (Supabase). Matching, booking, chat and video use no paid API. Only the optional AI features do.
 
 | File | Role |
 |---|---|
 | `app.py` | Screens and user flow |
 | `ai.py` | Optional translation, corrections and review through the Claude API |
 | `matching.py` | Time zone conversion, overlap search and scoring |
-| `db.py` | SQLite storage: sample partners, profiles and PIN login, requests, meetups, blocks and reports |
+| `db.py` | Storage: sample partners, profiles and PIN login, requests, meetups, blocks and reports |
+| `pg.py` | Connection layer that lets `db.py` use Postgres |
 | `call/`, `notify/` | Browser parts for video calls (WebRTC) and alerts |
 | `ics.py` | Calendar file with a 5-minute alert |
 | `mail.py` | University address check and code delivery |
@@ -223,6 +246,7 @@ Built with Streamlit, SQLite and Python. Matching, booking, chat and video use n
 - **PIN.** Stored as a salted hash, never as plain text. Five wrong tries lock the profile for 15 minutes. A lost PIN cannot be recovered.
 - **Email.** Only academic addresses (`.edu`, `.edu.xx`, `.ac.xx`) are accepted. The address is used to send the code and is not saved. If you save a profile after verifying, the email domain and a keyed hash of the address are kept to prevent duplicate accounts and to make blocks and reports work. Codes expire after 10 minutes or five wrong tries, and sending is rate-limited.
 - **Student matching.** Off until you agree separately, and you can stop at any time. Other students never see your email address or the ID that opens your meetups. Report and block records are kept for up to 180 days after a profile is deleted.
+- **Where data is kept.** In the app's own SQLite file, or in your Supabase project when `[database]` is set. The privacy notice in the app then names Supabase and the region.
 - **Meetups.** Saved under a random ID in the `sid` part of the URL. Anyone with that full URL can see and cancel those meetups, so share the address without it.
 - **Rooms.** A room between matched students admits only those two. For a sample partner's room, the invite link contains a random 128-bit ID. Anyone with the link can enter while the second seat is free, so send it only to someone you trust. You can replace the link at any time, which also clears the chat.
 - **Chat.** Names and messages are stored on the server and are due for deletion 24 hours after the meetup ends.
@@ -241,7 +265,8 @@ Built with Streamlit, SQLite and Python. Matching, booking, chat and video use n
 - AI features were tested with a fake API server and simulated speech, not yet with the real API or real voices. AI output can be wrong.
 - Pronunciation hints are guesses from speech recognition text, not a pronunciation score.
 - Browser alerts work only while the app is open. The calendar alert works even when it is closed. Email alerts are not included yet.
-- Data is kept in a local SQLite file and can be lost when the hosting server restarts. A real service needs an external database.
+- Without the `[database]` setting, data can be lost when the hosting server restarts.
+- The Postgres storage was tested on a local Postgres 16 server, including simultaneous requests and an outage, but not yet on Supabase itself.
 - A few universities use other domains and are not covered.
 - Translations and talk cards have not been checked by native speakers.
 
@@ -306,13 +331,16 @@ Generative AI (Anthropic Claude, through Claude Code) was used to write the code
 
 macOS에서는 `run.command`를 더블클릭하거나 위의 [Run it yourself](#run-it-yourself) 명령을 실행합니다.
 
+데이터를 계속 보관하려면 Supabase 접속 주소와 비밀번호를 Secrets의 `[database]`에 넣습니다. 방법은 위의 [Permanent storage with Supabase](#permanent-storage-with-supabase-needed-before-opening-to-real-students)에 있습니다.
+
 AI 기능은 Anthropic API 키를 Secrets의 `[ai]`에 넣었을 때만 켜지며, 쓴 만큼 요금이 나갑니다. 설정 방법은 위의 [AI translation, corrections and review](#ai-translation-corrections-and-review-optional)에 있습니다.
 
 ## 개인정보와 한계
 
 - PIN은 해시로만 저장하고, 학교 메일 주소는 저장하지 않습니다. 인증한 뒤 프로필을 저장하면 메일 도메인과 주소를 알아볼 수 없게 바꾼 값을 저장해 중복 참여, 차단, 신고 확인에 씁니다. PIN을 5번 틀리면 15분 동안 잠깁니다.
 - `sid`가 든 주소를 공유하면 그 약속을 다른 사람이 보고 취소할 수 있습니다.
-- 시연 서버가 다시 시작되면 저장한 데이터가 지워질 수 있습니다.
+- `[database]` 설정이 없으면 서버가 다시 시작될 때 저장한 데이터가 지워질 수 있습니다. 설정하면 Supabase 데이터베이스에 저장합니다.
+- Supabase 연결 코드는 이 컴퓨터의 Postgres 16으로 시험했고, 실제 Supabase에서는 아직 시험하지 못했습니다. 무료 요금제는 일주일 동안 쓰지 않으면 멈추고 백업이 없습니다.
 - 실제 학생 매칭은 브라우저 두 개와 가짜 메일 발송으로 시험했고, 실제 학생과 실제 인증 메일로는 아직 시험하지 못했습니다.
 - 학교 이름은 본인이 적은 것이며 메일 도메인만 확인합니다. 두 학교가 자매대학인지는 확인하지 않습니다. 메일 인증이 신원이나 나이를 증명하지는 않습니다.
 - 새 신청은 앱 안에서만 알려 주고, 신고를 검토하는 운영자 화면은 아직 없습니다.

@@ -1,11 +1,16 @@
-"""실행: python -m unittest -v"""
+"""실행: python -m unittest -v
+
+기본은 임시 SQLite 파일로 돈다. DATABASE_URL과 DATABASE_SCHEMA를 주면 Postgres로 돈다.
+매번 표를 모두 지우므로 이름이 _test로 끝나는 스키마에서만 실행된다.
+"""
 import json
+import os
 import re
 import tempfile
 import threading
 import time as clock
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, time, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -22,6 +27,31 @@ from matching import overlap_slots, recommend, to_utc_ranges
 NOW = datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)  # 월요일 12:00 KST
 PARTNERS = [dict(zip(db.FIELDS, p)) for p in db.PARTNERS]
 ME = {"interests": ["kpop", "data"], "days": [1, 3], "start": time(14), "end": time(14, 30), "level": "intermediate"}
+
+
+REMOTE = os.environ.get("DATABASE_URL")
+SPACE = os.environ.get("DATABASE_SCHEMA", "")
+if REMOTE and not SPACE.endswith("_test"):
+    raise SystemExit("DATABASE_SCHEMA must end with _test: the tests delete every table in it")
+
+
+def start():
+    """빈 저장소로 시작한다."""
+    db.use(REMOTE, schema=SPACE)
+    if REMOTE:
+        with closing(db._connect()) as con:
+            con.raw.execute(f"DROP SCHEMA IF EXISTS {SPACE} CASCADE")
+    db.init()
+
+
+def stored():
+    """저장된 모든 내용. 남기지 않기로 한 값이 없는지 볼 때 쓴다."""
+    if not REMOTE:
+        return db.DB_PATH.read_bytes()
+    import pg
+
+    with closing(db._connect()) as con:
+        return repr([[list(r.values()) for r in con.execute(f"SELECT * FROM {x}")] for x in pg.TABLES]).encode()
 
 
 def local(dt, tz):
@@ -118,7 +148,7 @@ class Storage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db.DB_PATH = Path(d) / "t.db"
             try:
-                db.init()
+                start()
                 self.assertTrue(db.add_appointment("a", "yuki", NOW))
                 self.assertFalse(db.add_appointment("a", "yuen", NOW))
                 self.assertFalse(db.add_appointment("a", "yuen", NOW + timedelta(minutes=20)))  # 일부만 겹침
@@ -135,11 +165,11 @@ class Storage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db.DB_PATH = Path(d) / "t.db"
             try:
-                db.init()
+                start()
                 self.assertEqual(db.create_profile("Mina", "123456", "s1", {"x": 1}, now=1000), "s1")
                 self.assertIsNone(db.create_profile("mina", "999999", "s2", {}, now=1000))
                 self.assertNotEqual(db.create_profile("jun", "123456", "s1", {}, now=1000), "s1")  # 약속 목록을 공유하지 않는다
-                self.assertNotIn(b"123456", db.DB_PATH.read_bytes())
+                self.assertNotIn(b"123456", stored())
                 self.assertEqual([db.login("mina", "000000", now=1001)[0] for _ in range(5)], ["wrong"] * 4 + ["locked"])
                 self.assertEqual(db.login("mina", "123456", now=1100)[0], "locked")
                 self.assertEqual(db.login("MINA", "123456", now=1001 + db.LOCK_SECONDS), ("ok", {"sid": "s1", "data": {"x": 1}}))
@@ -153,7 +183,7 @@ class Storage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db.DB_PATH = Path(d) / "t.db"
             try:
-                db.init()
+                start()
                 db.add_appointment("me", "yuki", NOW, "video")
                 a = db.appointments("me")[0]
                 room, i = a["room"], a["id"]
@@ -189,7 +219,7 @@ class Students(unittest.TestCase):
     def setUp(self):
         self.dir, self.old = tempfile.TemporaryDirectory(), db.DB_PATH
         db.DB_PATH = Path(self.dir.name) / "t.db"
-        db.init()
+        start()
         for who, country in (("mina", "kr"), ("yuki", "jp"), ("linh", "vn")):
             self.join(who, country)
         self.t = NOW + timedelta(days=1)
@@ -288,8 +318,9 @@ class Students(unittest.TestCase):
         self.assertEqual((db.appointments("yuki"), r["status"], r["who"]), ([], "cancelled", None))
 
     def test_mail_address_is_not_stored(self):
-        self.assertNotIn(b"mina@x.ac.kr", db.DB_PATH.read_bytes())
+        self.assertNotIn(b"mina@x.ac.kr", stored())
 
+    @unittest.skipIf(REMOTE, "SQLite only")
     def test_old_database_is_upgraded(self):
         import sqlite3
         db.DB_PATH = Path(self.dir.name) / "old.db"
@@ -352,7 +383,7 @@ class AiHelp(unittest.TestCase):
     def setUp(self):
         self.dir, self.old = tempfile.TemporaryDirectory(), db.DB_PATH
         db.DB_PATH = Path(self.dir.name) / "t.db"
-        db.init()
+        start()
         db.add_appointment("me", "yuki", NOW)
         self.appt = db.appointments("me")[0]["id"]
 
@@ -395,6 +426,45 @@ class AiHelp(unittest.TestCase):
         db.put_review(self.appt, "host", 1, "ko", REVIEW)
         db.cancel_appointment("me", self.appt)
         self.assertEqual((db.members(self.appt), db.get_review(self.appt, "host")), ({}, None))
+
+
+class Database(unittest.TestCase):
+    """연결 정보 다루기. 실제 서버 없이 확인한다."""
+
+    def store(self, url, **kw):
+        import pg
+
+        with patch("pg.ConnectionPool") as pool:
+            return pg.Store(url, **kw), pool.call_args[1]["kwargs"]
+
+    def test_supabase_address(self):
+        url = "postgresql://postgres.abc:[YOUR-PASSWORD]@aws-1-us-east-1.pooler.supabase.com:6543/postgres"
+        store, kw = self.store(url, password="p@ss/w#rd")
+        self.assertEqual((kw["password"], kw["user"], kw["port"], kw["sslmode"], kw["prepare_threshold"]), ("p@ss/w#rd", "postgres.abc", "6543", "require", None))
+        self.assertEqual(store.region(), "us-east-1")
+        self.assertEqual(self.store(url + "?sslmode=disable", password="x")[1]["sslmode"], "require")
+        self.assertEqual(self.store(url + "?sslmode=verify-full", password="x")[1]["sslmode"], "verify-full")
+        with self.assertRaises(ValueError):
+            self.store(url, schema="a; drop")
+
+    def test_sql_is_translated(self):
+        import pg
+
+        self.assertEqual(pg.translate("SELECT * FROM messages WHERE appt=?", "g"), "SELECT * FROM g.messages WHERE appt=%s")
+        self.assertIn("at DOUBLE PRECISION", pg.translate("CREATE TABLE IF NOT EXISTS blocks (at REAL NOT NULL)", "g"))
+
+    def test_no_silent_fallback(self):
+        """주소가 틀리면 SQLite로 넘어가지 않고 안내만 보인다."""
+        from streamlit.testing.v1 import AppTest
+        app = AppTest.from_file(str(Path(__file__).with_name("app.py")), default_timeout=20)
+        app.secrets["database"] = {"url": "postgresql://u:hidden@127.0.0.1:9/x?connect_timeout=1"}
+        try:
+            with patch("db.init", side_effect=OSError("u:hidden")):
+                app.run()
+            self.assertEqual([e.value for e in app.error], [i18n.TEXT["db_down"]["ko"]])
+            self.assertFalse(app.button)
+        finally:
+            db.use(REMOTE, schema=SPACE)
 
 
 class Calendar(unittest.TestCase):
@@ -440,6 +510,7 @@ class Screens(unittest.TestCase):
         ])
         self.dir, self.old = tempfile.TemporaryDirectory(), db.DB_PATH
         db.DB_PATH = Path(self.dir.name) / "t.db"
+        start()
         st.cache_resource.clear()
         self.app = AppTest.from_file(str(Path(__file__).with_name("app.py")), default_timeout=20).run()
 

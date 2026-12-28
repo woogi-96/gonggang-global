@@ -9,6 +9,7 @@
   추천은 matching.py의 규칙 계산이고, 대화 카드는 i18n.py에 미리 만들어 둔 문구다.
 """
 import html
+import os
 import re
 import smtplib
 import unicodedata
@@ -41,13 +42,41 @@ DEFAULTS = {
 
 
 @st.cache_resource(show_spinner=False)
-def setup(schema):
+def setup(schema, where):
     db.init()
+    return {p["id"]: p for p in db.partners()}
+
+
+@st.cache_resource(ttl=15, show_spinner=False)
+def reachable(where):
+    db.ping()
     return True
 
 
-setup(db.SCHEMA)
-PARTNERS = {p["id"]: p for p in db.partners()}
+def database_config():
+    """Supabase 접속 정보. Secrets의 [database]나 환경 변수에서 읽고, 없으면 이 폴더의 SQLite 파일을 쓴다."""
+    try:
+        conf = dict(st.secrets["database"])
+    except (KeyError, FileNotFoundError):
+        conf = {"url": os.environ.get("DATABASE_URL")}
+    else:
+        if not conf.get("url"):
+            raise ValueError("[database] has no url")
+    return {"url": conf.get("url"), "password": conf.get("password"), "schema": conf.get("schema") or os.environ.get("DATABASE_SCHEMA") or "gonggang"}
+
+
+# 주소를 적어 두었는데 연결이 안 되면 파일로 넘어가지 않고 멈춘다. 데이터가 두 곳으로 갈라지지 않게 하기 위해서다.
+try:
+    where = db.use(**database_config())
+    PARTNERS = setup(db.SCHEMA, where)
+    # 켜진 뒤에 끊긴 경우도 알아챈다
+    reachable(where)
+except Exception as e:
+    # 오류 글에는 접속 주소가 들어 있을 수 있어 종류만 남긴다.
+    print("database failed:", type(e).__name__)
+    code = S.get("lang") or st.query_params.get("lang")
+    st.error(TEXT["db_down"][code if code in LANGS else "ko"])
+    st.stop()
 
 
 # ---------- 상태 ----------
@@ -376,7 +405,7 @@ def save_box():
                 st.button(t("delete_btn"), key="do_delete", on_click=remove_account)
         else:
             with st.popover(t("save_profile"), icon=":material/save:"):
-                st.caption(t("save_note"))
+                st.caption(t("save_note") + ("" if db.remote() else " " + t("save_note_file")))
                 st.text_input(t("nick"), key="a_nick", max_chars=20, placeholder=t("nick_ph"))
                 st.text_input(t("pin"), key="a_pin", type="password", max_chars=6)
                 st.text_input(t("pin_again"), key="a_pin2", type="password", max_chars=6)
@@ -1035,7 +1064,8 @@ def cards_page():
 
 
 def privacy_notice():
-    lines = "".join(f"<p>{t(k, n=db.CHAT_HOURS if k == 'priv_talk' else db.KEEP_DAYS, m=db.HIDE_REPORTS)}</p>" for k in ("priv_items", *(["priv_match"] if smtp_config() else []), "priv_talk", *(["priv_ai"] if ai_config() else []), "priv_use", "priv_keep", "priv_where", "priv_rights", "priv_law"))
+    db_region = (db.remote().region() or "-") if db.remote() else ""
+    lines = "".join(f"<p>{t(k, n=db.CHAT_HOURS if k == 'priv_talk' else db.KEEP_DAYS, m=db.HIDE_REPORTS, r=db_region)}</p>" for k in ("priv_items", *(["priv_match"] if smtp_config() else []), "priv_talk", *(["priv_ai"] if ai_config() else []), "priv_use", "priv_keep", "priv_where", *(["priv_db"] if db.remote() else []), "priv_rights", "priv_law"))
     st.html(f'<section class="gg-priv"><h3>{t("priv_title")}</h3>{lines}</section>')
 
 

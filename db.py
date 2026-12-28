@@ -1,4 +1,4 @@
-"""SQLite 저장소.
+"""저장소. Secrets에 [database]가 있으면 Supabase(Postgres), 없으면 이 폴더의 SQLite 파일을 쓴다.
 
 항상 저장: 가상 예시 상대, 약속(임의 세션 번호 + 상대 번호 + UTC 시각 + 채팅/화상).
 사용자가 동의하고 '프로필 저장'을 누를 때만 저장: 닉네임, PIN 해시, 프로필.
@@ -14,6 +14,7 @@ import hmac
 import json
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -49,14 +50,67 @@ PARTNERS = [
 FIELDS = ["id", "name", "uni", "country", "tz", "interests", "level", "days", "start", "end", "avatar"]
 
 
+class _Local(sqlite3.Connection):
+    def insert(self, sql, args):
+        return self.execute(sql, args).lastrowid
+
+    def columns(self, table):
+        return [r["name"] for r in self.execute(f"PRAGMA table_info({table})")]
+
+
+_remote, _remote_key, _remote_lock = None, None, threading.Lock()
+
+
+def use(url=None, password=None, schema="gonggang"):
+    """어디에 저장할지 정한다. 같은 설정으로 다시 부르면 아무 일도 하지 않는다. 저장소를 구분하는 값을 돌려준다."""
+    global _remote, _remote_key
+    key = (url, password, schema) if url else None
+    with _remote_lock:
+        if key != _remote_key:
+            import pg
+
+            old, _remote = _remote, pg.Store(url, password, schema) if key else None
+            _remote_key = key
+            if old:
+                old.pool.close(timeout=1)
+    return hashlib.sha256(repr(key or str(DB_PATH)).encode()).hexdigest()
+
+
+def remote():
+    return _remote
+
+
+def ping():
+    """원격 저장소가 답하는지 본다. 답이 없으면 오류를 낸다."""
+    if _remote:
+        with _remote.pool.connection(timeout=5) as raw:
+            raw.execute("SELECT 1")
+
+
 def _connect():
-    con = sqlite3.connect(DB_PATH, timeout=10)
+    if _remote:
+        import pg
+
+        return pg.Session(_remote)
+    con = sqlite3.connect(DB_PATH, timeout=10, factory=_Local)
     con.row_factory = sqlite3.Row
     return con
 
 
+def _put(con, table, keys, **cols):
+    """같은 열쇠의 줄이 있으면 바꾸고 없으면 넣는다."""
+    names = [f'"{c}"' for c in cols]
+    con.execute(
+        f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))}) ON CONFLICT ({keys})"
+        f" DO UPDATE SET {', '.join(f'{n}=excluded.{n}' for n in names)}", tuple(cols.values()),
+    )
+
+
 def init():
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        if _remote:
+            _remote.prepare(con)
         con.execute(
             "CREATE TABLE IF NOT EXISTS partners (id TEXT PRIMARY KEY, name TEXT, uni TEXT, country TEXT, tz TEXT,"
             " interests TEXT, level TEXT, days TEXT, start TEXT, \"end\" TEXT, avatar INTEGER)"
@@ -65,9 +119,9 @@ def init():
             "CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL,"
             " partner_id TEXT NOT NULL, start_utc TEXT NOT NULL, UNIQUE (sid, start_utc))"
         )
-        if "mode" not in [r["name"] for r in con.execute("PRAGMA table_info(appointments)")]:
+        if "mode" not in con.columns("appointments"):
             con.execute("ALTER TABLE appointments ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat'")
-        if "room" not in [r["name"] for r in con.execute("PRAGMA table_info(appointments)")]:
+        if "room" not in con.columns("appointments"):
             con.execute("ALTER TABLE appointments ADD COLUMN room TEXT")
             con.execute("ALTER TABLE appointments ADD COLUMN guest TEXT")
             con.execute("ALTER TABLE appointments ADD COLUMN guest_seen REAL NOT NULL DEFAULT 0")
@@ -78,7 +132,7 @@ def init():
             "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, appt INTEGER NOT NULL,"
             " role TEXT NOT NULL, name TEXT NOT NULL, text TEXT, at REAL NOT NULL)"
         )
-        if "ai" not in [r["name"] for r in con.execute("PRAGMA table_info(messages)")]:
+        if "ai" not in con.columns("messages"):
             con.execute("ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0")
             con.execute("ALTER TABLE messages ADD COLUMN ai TEXT")
         con.execute("CREATE TABLE IF NOT EXISTS members (appt INTEGER, role TEXT, lang TEXT NOT NULL, ai INTEGER NOT NULL, PRIMARY KEY (appt, role))")
@@ -89,13 +143,13 @@ def init():
             "CREATE TABLE IF NOT EXISTS profiles (nick TEXT PRIMARY KEY, salt BLOB NOT NULL, pin BLOB NOT NULL, sid TEXT NOT NULL UNIQUE,"
             " data TEXT NOT NULL, fails INTEGER NOT NULL DEFAULT 0, locked_until REAL NOT NULL DEFAULT 0, used REAL NOT NULL)"
         )
-        if "pub" not in [r["name"] for r in con.execute("PRAGMA table_info(profiles)")]:
+        if "pub" not in con.columns("profiles"):
             # sid는 본인 확인에 쓰므로 남에게 보이지 않는다. 다른 학생에게는 pub만 쓴다.
             for col in ("pub TEXT", "mail TEXT", "domain TEXT", "listed INTEGER NOT NULL DEFAULT 0"):
                 con.execute(f"ALTER TABLE profiles ADD COLUMN {col}")
             for r in con.execute("SELECT nick FROM profiles").fetchall():
                 con.execute("UPDATE profiles SET pub=? WHERE nick=?", (secrets.token_hex(8), r["nick"]))
-        if "peer" not in [r["name"] for r in con.execute("PRAGMA table_info(appointments)")]:
+        if "peer" not in con.columns("appointments"):
             con.execute("ALTER TABLE appointments ADD COLUMN peer TEXT")
         con.execute(
             "CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, receiver TEXT NOT NULL,"
@@ -104,11 +158,11 @@ def init():
         con.execute("CREATE TABLE IF NOT EXISTS blocks (owner TEXT, target TEXT, at REAL NOT NULL, PRIMARY KEY (owner, target))")
         con.execute("CREATE TABLE IF NOT EXISTS reports (owner TEXT, target TEXT, reason TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (owner, target))")
         con.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB NOT NULL)")
-        con.execute("INSERT OR IGNORE INTO meta VALUES ('mail_key', ?)", (secrets.token_bytes(32),))
-        con.executemany(
-            "INSERT OR REPLACE INTO partners VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            [tuple(json.dumps(v) if isinstance(v, list) else v for v in p) for p in PARTNERS],
-        )
+        con.execute("INSERT INTO meta VALUES ('mail_key', ?) ON CONFLICT DO NOTHING", (secrets.token_bytes(32),))
+        for p in PARTNERS:
+            _put(con, "partners", "id", **{k: json.dumps(v) if isinstance(v, list) else v for k, v in zip(FIELDS, p)})
+        if _remote:
+            _remote.protect(con)
 
 
 def partners():
@@ -149,6 +203,7 @@ def appointments(sid):
 
 def cancel_appointment(sid, appt_id):
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
         if con.execute("DELETE FROM appointments WHERE id=? AND (sid=? OR peer=?)", (appt_id, sid, sid)).rowcount:
             con.execute("UPDATE requests SET status='cancelled', closed_by=? WHERE appt=?", (sid, appt_id))
         _sweep(con)
@@ -198,6 +253,7 @@ def reset_room(sid, appt_id):
     """초대 링크를 새로 만든다. 이전 링크와 대화는 사라진다."""
     token = secrets.token_hex(16)
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
         if not con.execute("UPDATE appointments SET room=?, guest=NULL WHERE id=? AND sid=? AND peer IS NULL", (token, appt_id, sid)).rowcount:
             return None
         for table in ROOM_TABLES:
@@ -217,10 +273,10 @@ def add_message(appt_id, role, name, text, now=None, spoken=False):
         con.execute("DELETE FROM reviews WHERE appt NOT IN (SELECT appt FROM messages)")
         if con.execute("SELECT COUNT(*) FROM messages WHERE appt=?", (appt_id,)).fetchone()[0] >= MAX_MESSAGES:
             return None
-        return con.execute(
+        return con.insert(
             "INSERT INTO messages (appt, role, name, text, at, spoken) VALUES (?,?,?,?,?,?)",
             (appt_id, role, name[:20], text and text[:MAX_TEXT], now, int(spoken)),
-        ).lastrowid
+        )
 
 
 def messages(appt_id):
@@ -236,7 +292,7 @@ def set_ai(msg_id, data):
 
 def set_member(appt_id, role, lang, ai):
     with closing(_connect()) as con, con:
-        con.execute("INSERT OR REPLACE INTO members VALUES (?,?,?,?)", (appt_id, role, lang, int(ai)))
+        _put(con, "members", "appt, role", appt=appt_id, role=role, lang=lang, ai=int(ai))
 
 
 def members(appt_id):
@@ -247,7 +303,7 @@ def members(appt_id):
 
 def put_review(appt_id, role, last, lang, data):
     with closing(_connect()) as con, con:
-        con.execute("INSERT OR REPLACE INTO reviews VALUES (?,?,?,?,?)", (appt_id, role, last, lang, json.dumps(data)))
+        _put(con, "reviews", "appt, role", appt=appt_id, role=role, last=last, lang=lang, data=json.dumps(data))
 
 
 def get_review(appt_id, role):
@@ -262,7 +318,7 @@ def count_ai(limit, now=None):
     with closing(_connect()) as con, con:
         con.execute("BEGIN IMMEDIATE")
         con.execute("DELETE FROM ai_usage WHERE day < ?", (day,))
-        con.execute("INSERT OR IGNORE INTO ai_usage VALUES (?, 0)", (day,))
+        con.execute("INSERT INTO ai_usage VALUES (?, 0) ON CONFLICT DO NOTHING", (day,))
         return con.execute("UPDATE ai_usage SET n=n+1 WHERE day=? AND n<?", (day, limit)).rowcount > 0
 
 
@@ -270,7 +326,7 @@ def put_signal(appt_id, role, data):
     text = json.dumps(data)
     if len(text) <= MAX_SIGNAL:
         with closing(_connect()) as con, con:
-            con.execute("INSERT OR REPLACE INTO signals VALUES (?,?,?)", (appt_id, role, text))
+            _put(con, "signals", "appt, role", appt=appt_id, role=role, data=text)
 
 
 def get_signal(appt_id, role):
@@ -351,12 +407,14 @@ def login(nick, pin, now=None):
 
 def update_profile(nick, data):
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
         return con.execute("UPDATE profiles SET data=?, used=? WHERE nick=?", (json.dumps(data), time.time(), _key(nick))).rowcount > 0
 
 
 def delete_profile(nick):
     """프로필과 그 약속을 함께 지운다."""
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
         r = con.execute("SELECT sid FROM profiles WHERE nick=?", (_key(nick),)).fetchone()
         if r:
             _remove(con, r["sid"])
@@ -376,6 +434,7 @@ def mail_id(email):
 def set_mail(sid, mail, domain):
     """메일 인증을 마친 프로필에 표시한다. 다른 메일로 바꾸면 매칭 참여는 다시 골라야 한다."""
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
         r = con.execute("SELECT mail, data FROM profiles WHERE sid=?", (sid,)).fetchone()
         if not r:
             return
@@ -514,16 +573,17 @@ def answer_request(sid, req_id, yes, now=None):
         start = datetime.fromisoformat(r["start_utc"])
         if _clash(con, sid, start) or _clash(con, r["sender"], start):
             return "conflict"
-        appt = con.execute(
+        appt = con.insert(
             "INSERT INTO appointments (sid, partner_id, start_utc, mode, room, peer) VALUES (?,'',?,?,?,?)",
             (r["sender"], r["start_utc"], r["mode"], secrets.token_hex(16), sid),
-        ).lastrowid
+        )
         con.execute("UPDATE requests SET status='accepted', appt=? WHERE id=?", (appt, req_id))
     return "accepted"
 
 
 def withdraw_request(sid, req_id):
     with closing(_connect()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
         con.execute("DELETE FROM requests WHERE id=? AND sender=? AND status='pending'", (req_id, sid))
 
 
@@ -536,10 +596,10 @@ def block(sid, pub, reason=None, now=None):
         them = con.execute("SELECT sid, mail FROM profiles WHERE pub=? AND mail IS NOT NULL", (pub,)).fetchone()
         if not me or not them or me["mail"] == them["mail"]:
             return 0
-        con.execute("INSERT OR REPLACE INTO blocks VALUES (?,?,?)", (me["mail"], them["mail"], now))
+        _put(con, "blocks", "owner, target", owner=me["mail"], target=them["mail"], at=now)
         _close(con, sid, them["sid"])
         if reason in REASONS:
-            con.execute("INSERT OR REPLACE INTO reports VALUES (?,?,?,?)", (me["mail"], them["mail"], reason, now))
+            _put(con, "reports", "owner, target", owner=me["mail"], target=them["mail"], reason=reason, at=now)
             if _stopped(con, them["mail"]):
                 for r in con.execute("SELECT sid FROM profiles WHERE mail=?", (them["mail"],)).fetchall():
                     _unlist(con, r["sid"])
