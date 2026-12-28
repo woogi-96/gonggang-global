@@ -34,7 +34,7 @@ TEXT = {
     "hero_about": _t("서비스 소개 보기", "查看服务介绍", "About the service", "サービス紹介を見る"),
     "match_pts": _t("매칭 {n}점", "匹配 {n}分", "Match {n}", "マッチ {n}点"),
     "hero_1": _t("공강 30분,", "空课30分钟，", "A 30-minute break,", "空きコマ30分、"),
-    "hero_2": _t("세계 친구", "世界各地的朋友", "friends worldwide", "世界の友だち"),
+    "hero_2": _t("글로벌 친구", "世界各地的朋友", "friends worldwide", "世界の友だち"),
     "hero_pre": _t("", "遇见", "meet ", ""),
     "hero_3": _t("와 만나요", "", "", "に会おう"),
     "hero_sub": _t("자매대학 학생끼리, 서로 가능한 30분을 바로 잡아주는 교류 매칭 서비스", "为姐妹院校的学生快速找到彼此都有空的30分钟", "Sister-university students find a 30-minute slot that works for both, right away", "姉妹校の学生同士が、お互いに空いている30分をすぐに見つけられる交流マッチング"),
