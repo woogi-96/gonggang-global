@@ -37,6 +37,20 @@ Tests:
 .venv/bin/python -m unittest
 ```
 
+### Sending verification codes
+
+Create `.streamlit/secrets.toml` locally (it is ignored by Git), or paste the same text into the app's Secrets setting on Streamlit Community Cloud:
+
+```toml
+[smtp]
+host = "smtp.gmail.com"
+port = 465
+user = "sender@example.com"
+password = "app password"
+```
+
+Never commit this file.
+
 ## How matching works
 
 - Your free time (Korea time) and each partner's free time (their local time) are converted to UTC for each actual date in the next two weeks.
@@ -50,13 +64,15 @@ Tests:
 |---|---|
 | `app.py`, `style.css`, `art.py` | Streamlit screens, styling and SVG drawings |
 | `matching.py` | Time zone conversion, overlap search and scoring |
+| `mail.py` | University address check and code delivery |
 | `db.py` | SQLite storage and fictional partners |
 | `i18n.py` | Text in four languages and talk cards |
 
 ## Privacy and limits
 
 - The profile you enter is not saved to the database. Only confirmed meetups are saved, under a random ID in the `sid` part of the URL. Anyone with that full URL can see and cancel those meetups.
-- University email verification is a mock. No email is sent and the address is not saved.
+- University email verification accepts only academic addresses (`.edu`, `.edu.xx`, `.ac.xx`) and sends a 6-digit code. The address is not saved. A few universities use other domains and are not covered.
+- Without mail settings the app runs in demo mode: it checks only the address format and says so on screen. Verification is optional and does not restrict matching.
 - Visitors are matched with fictional students, not with each other. A real service would need student verification, accounts, and reporting and blocking tools.
 - Translations and talk cards have not been checked by native speakers.
 
@@ -85,7 +101,7 @@ Generative AI (Claude Code) was used to write the code, styling, SVG drawings, t
 - 화면의 인물과 대학은 모두 가상 예시입니다.
 - 임의 세션 번호, 상대 번호, 약속 시각만 저장합니다. 학교, 이메일, 관심사는 저장하지 않습니다.
 - `sid`가 든 주소를 공유하면 그 약속 목록도 보이고 취소할 수 있습니다.
-- 학교 이메일 인증은 형식만 확인하는 시연용 모의 기능입니다.
+- 학교 메일 인증은 대학 주소(`.edu`, `.edu.xx`, `.ac.xx`)로 6자리 인증번호를 보냅니다. 메일 설정이 없으면 주소 형식만 확인하는 시연 모드로 동작합니다.
 
 **생성형 AI 사용 공개**
 

@@ -5,6 +5,7 @@ test_app.py가 모든 문구에 네 언어가 있는지 검사한다.
 - 번역과 대화 카드(주제·표현)는 생성형 AI(Anthropic Claude)로 미리 작성해 고정해 둔 것이다.
 - 앱은 실행 중에 번역이나 문장을 새로 만들지 않는다. 원어민 검수는 거치지 않았다.
 """
+LANG_FLAGS = {"ko": "kr", "zh": "cn", "en": "us", "ja": "jp"}
 LANGS = {"ko": "한국어", "zh": "中文", "en": "English", "ja": "日本語"}
 
 
@@ -44,12 +45,26 @@ TEXT = {
     "level": _t("언어 수준", "语言水平", "Language level", "語学レベル"),
     "find": _t("매칭 찾기", "寻找匹配", "Find matches", "マッチングを探す"),
     "privacy": _t("입력한 프로필은 저장하지 않아요", "不会保存您填写的资料", "Your profile is not saved", "入力したプロフィールは保存されません"),
-    "verify": _t("이메일 인증 (시연용)", "邮箱验证（演示）", "Verify email (demo)", "メール認証（デモ）"),
-    "verify_note": _t("시연용 모의 기능이에요. 실제 메일을 보내지 않고, 주소도 저장하지 않아요.", "这是演示用的模拟功能，不会发送邮件，也不会保存地址。", "This is a mock feature for the demo. No email is sent and the address is not saved.", "デモ用の模擬機能です。実際のメールは送信されず、アドレスも保存されません。"),
+    "verify": _t("학교 메일 인증", "学校邮箱验证", "Verify university email", "大学メール認証"),
+    "verify_demo": _t("학교 메일 인증 (시연용)", "学校邮箱验证（演示）", "Verify university email (demo)", "大学メール認証（デモ）"),
+    "verify_note": _t("학교 메일로 6자리 인증번호를 보내 드려요. 주소는 저장하지 않아요.", "我们会向你的学校邮箱发送6位验证码，不会保存地址。", "We'll send a 6-digit code to your university email. The address is not saved.", "大学のメールに6桁の認証番号を送ります。アドレスは保存されません。"),
+    "verify_note_demo": _t("시연용이라 학교 메일 주소인지만 확인해요. 실제 메일을 보내지 않고, 주소도 저장하지 않아요.", "演示版只检查是否为学校邮箱地址，不会发送邮件，也不会保存地址。", "This demo only checks that it is a university address. No email is sent and the address is not saved.", "デモ版では大学のアドレスかどうかだけを確認します。メールは送信されず、アドレスも保存されません。"),
     "email": _t("학교 이메일", "学校邮箱", "University email", "大学のメール"),
-    "verify_btn": _t("모의 인증하기", "模拟验证", "Run mock check", "模擬認証する"),
-    "verify_bad": _t("이메일 형식을 확인해 주세요.", "请检查邮箱格式。", "Check the email format.", "メールの形式を確認してください。"),
-    "verified": _t("인증 완료 (시연용)", "已验证（演示）", "Verified (demo)", "認証済み（デモ）"),
+    "verify_btn": _t("인증번호 받기", "获取验证码", "Send code", "認証番号を受け取る"),
+    "verify_btn_demo": _t("학교 메일 확인하기", "检查学校邮箱", "Check address", "アドレスを確認する"),
+    "verify_bad": _t("학교 메일 주소만 쓸 수 있어요. (예: .ac.kr, .edu)", "只能使用学校邮箱（例如 .ac.kr、.edu）。", "Use a university address (for example .ac.kr or .edu).", "大学のメールアドレスのみ使えます（例：.ac.kr、.edu）。"),
+    "verify_wait": _t("지금은 인증번호를 더 보낼 수 없어요. 잠시 뒤 다시 시도해 주세요.", "暂时无法再发送验证码，请稍后再试。", "We can't send another code right now. Please try again later.", "今は認証番号を送信できません。しばらくしてからもう一度お試しください。"),
+    "verify_fail": _t("메일을 보내지 못했어요. 잠시 뒤 다시 시도해 주세요.", "邮件发送失败，请稍后再试。", "The email could not be sent. Please try again later.", "メールを送信できませんでした。しばらくしてからもう一度お試しください。"),
+    "verify_sent": _t("{to}(으)로 인증번호를 보냈어요. {n}분 안에 입력해 주세요. 안 보이면 스팸함도 확인해 주세요.", "验证码已发送至 {to}，请在{n}分钟内输入。如未收到，请查看垃圾邮件。", "We sent a code to {to}. Enter it within {n} minutes. Check your spam folder if you don't see it.", "{to} に認証番号を送りました。{n}分以内に入力してください。届かない場合は迷惑メールもご確認ください。"),
+    "code": _t("인증번호 6자리", "6位验证码", "6-digit code", "6桁の認証番号"),
+    "code_btn": _t("인증하기", "验证", "Verify", "認証する"),
+    "code_again": _t("메일 주소 다시 입력", "重新输入邮箱", "Use another address", "アドレスを入力し直す"),
+    "verify_wrong": _t("인증번호가 맞지 않아요.", "验证码不正确。", "That code is not correct.", "認証番号が正しくありません。"),
+    "verify_expired": _t("인증번호를 더 쓸 수 없어요. 새로 받아 주세요.", "验证码已失效，请重新获取。", "That code can no longer be used. Please request a new one.", "この認証番号は使えなくなりました。もう一度受け取ってください。"),
+    "verified": _t("학교 메일 인증 완료", "学校邮箱已验证", "University email verified", "大学メール認証済み"),
+    "verified_demo": _t("학교 메일 주소 확인 (시연용)", "已检查学校邮箱地址（演示）", "University address checked (demo)", "大学アドレス確認済み（デモ）"),
+    "mail_subject": _t("[GongGang Global] 인증번호", "[GongGang Global] 验证码", "[GongGang Global] Your code", "[GongGang Global] 認証番号"),
+    "mail_body": _t("인증번호: {code}\n\n{n}분 안에 입력해 주세요. 요청한 적이 없다면 이 메일을 무시하세요.", "验证码：{code}\n\n请在{n}分钟内输入。如非本人操作，请忽略此邮件。", "Your code: {code}\n\nEnter it within {n} minutes. If you didn't request this, please ignore this email.", "認証番号：{code}\n\n{n}分以内に入力してください。心当たりがない場合は、このメールを無視してください。"),
     "err_school": _t("학교 이름을 입력해 주세요.", "请输入学校名称。", "Enter your university.", "大学名を入力してください。"),
     "err_interests": _t("관심사를 하나 이상 골라 주세요.", "请至少选择一个兴趣。", "Pick at least one interest.", "興味を1つ以上選んでください。"),
     "err_days": _t("가능한 요일을 하나 이상 골라 주세요.", "请至少选择一天。", "Pick at least one day.", "曜日を1つ以上選んでください。"),
@@ -102,7 +117,9 @@ TEXT = {
     "cards_sub": _t("주제와 상대 언어 표현을 미리 준비했어요", "提前准备好的话题和对方语言的表达", "Ready-made topics with a phrase in your partner's language", "話題と相手の言語のフレーズを用意しました"),
     "phrase_lang": _t("표현 언어", "表达语言", "Phrase language", "フレーズの言語"),
     "phrase": _t("이렇게 말해 보세요", "可以这样说", "Try saying", "こう言ってみよう"),
-    "footer_demo": _t("화면의 인물과 대학은 모두 가상 예시입니다. 학교 이메일 인증은 시연용 모의 기능이며, 실제 개인정보는 저장하지 않습니다.", "页面中的人物和大学均为虚构示例。学校邮箱验证为演示用模拟功能，不保存真实个人信息。", "All people and universities shown are fictional examples. Email verification is a mock demo feature, and no real personal data is stored.", "画面の人物と大学はすべて架空の例です。大学メール認証はデモ用の模擬機能で、実際の個人情報は保存しません。"),
+    "footer_demo": _t("화면의 인물과 대학은 모두 가상 예시입니다.", "页面中的人物和大学均为虚构示例。", "All people and universities shown are fictional examples.", "画面の人物と大学はすべて架空の例です。"),
+    "footer_mail": _t("학교 메일은 인증번호를 보내는 데만 쓰고 저장하지 않습니다.", "学校邮箱仅用于发送验证码，不会保存。", "Your university email is used only to send the code and is not stored.", "大学のメールは認証番号の送信にのみ使用し、保存しません。"),
+    "footer_mail_demo": _t("학교 메일 인증은 시연용으로 주소 형식만 확인하며, 실제 개인정보는 저장하지 않습니다.", "学校邮箱验证为演示功能，仅检查地址格式，不保存真实个人信息。", "Email verification is a demo that only checks the address format, and no real personal data is stored.", "大学メール認証はデモ用で、アドレスの形式のみを確認し、実際の個人情報は保存しません。"),
     "footer_name": _t("자매대학 교류 플랫폼", "姐妹院校交流平台", "Sister-university exchange", "姉妹校交流プラットフォーム"),
 }
 

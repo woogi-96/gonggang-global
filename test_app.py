@@ -4,10 +4,12 @@ import tempfile
 import unittest
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import db
 import i18n
+import mail
 from matching import overlap_slots, recommend, to_utc_ranges
 
 NOW = datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)  # 월요일 12:00 KST
@@ -107,6 +109,27 @@ class Storage(unittest.TestCase):
                 db.DB_PATH = old
 
 
+class Mail(unittest.TestCase):
+    def test_school_addresses(self):
+        for ok in ("a@snu.ac.kr", "a@mail.example.edu", "a@example.edu.vn", "a.b@example.ac.jp"):
+            self.assertTrue(mail.is_school(ok), ok)
+        for bad in ("a@gmail.com", "a@naver.com", "a@snu.ac.kr.evil.com", "a@ac.kr", "a@fakeedu", "a@x.ac", "a@x.edu\nBcc: b@x.edu", "@x.edu", ""):
+            self.assertFalse(mail.is_school(bad), bad)
+
+    def test_code(self):
+        k = mail.new_ticket(now=1000)
+        self.assertRegex(k["code"], r"^\d{6}$")
+        self.assertEqual(mail.check(dict(k), k["code"], now=1000 + 601), "expired")
+        self.assertEqual(mail.check(dict(k), k["code"], now=1100), "ok")
+        self.assertEqual([mail.check(k, "없음", now=1100) for _ in range(5)], ["wrong"] * 4 + ["expired"])
+        self.assertEqual(mail.check(k, k["code"], now=1100), "expired")  # 5번 틀리면 맞는 번호도 막는다
+
+    def test_limit(self):
+        m = mail.Limiter(per_day=5)
+        self.assertEqual([m.allow("a", now=s) for s in (1000, 1030, 1070, 1140, 1210)], [True, False, True, True, False])
+        self.assertEqual([m.allow(x, now=1300) for x in "bcd"], [True, True, False])
+
+
 class Screens(unittest.TestCase):
     """화면 전체 흐름: 언어 변경, 입력 검사, 약속 확정·중복·취소."""
 
@@ -157,6 +180,42 @@ class Screens(unittest.TestCase):
                 for b in self.app.button:
                     self.assertIsNone(re.search("[가-힣]", b.label), b.label)
             self.assertEqual(self.app.session_state["p_interests"], ["game", "sports"])
+
+    def test_demo_verification(self):
+        with patch("streamlit.secrets", {}):
+            self.app.run()
+            self.app.text_input(key="v_email").set_value("a@gmail.com")
+            self.click("do_verify")
+            self.assertFalse(self.app.session_state["verified"])
+            self.app.text_input(key="v_email").set_value("a@example.ac.kr")
+            self.click("do_verify")
+            self.assertEqual(self.app.session_state["verified"], "demo")
+
+    def test_mail_verification(self):
+        cfg = {"smtp": {"host": "h", "user": "u@example.com", "password": "p"}}
+        with patch("streamlit.secrets", cfg), patch("mail.send") as send:
+            self.app.run()
+            self.app.text_input(key="v_email").set_value(" A@Example.ac.kr ")
+            self.click("do_verify")
+            self.assertEqual(send.call_args[0][1], "a@example.ac.kr")
+            code = self.app.session_state["v_ticket"]["code"]
+            self.assertIn(code, send.call_args[0][3])
+            self.app.text_input(key="v_code").set_value("x")
+            self.click("do_check")
+            self.assertFalse(self.app.session_state["verified"])
+            self.app.text_input(key="v_code").set_value(code)
+            self.click("do_check")
+            self.assertEqual(self.app.session_state["verified"], "mail")
+            self.assertNotIn("v_ticket", self.app.session_state)
+
+    def test_mail_failure(self):
+        cfg = {"smtp": {"host": "h", "user": "u@example.com", "password": "p"}}
+        with patch("streamlit.secrets", cfg), patch("mail.send", side_effect=OSError):
+            self.app.run()
+            self.app.text_input(key="v_email").set_value("a@example.ac.kr")
+            self.click("do_verify")
+            self.assertEqual(self.app.session_state["v_msg"], "verify_fail")
+            self.assertNotIn("v_ticket", self.app.session_state)
 
     def test_bad_input(self):
         self.app.session_state["p_end"] = time(13)

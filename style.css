@@ -18,8 +18,11 @@ border-bottom:1px solid var(--line);padding:0 max(24px,calc((100% - 1152px)/2));
 .st-key-nav{width:auto!important;flex:none!important;gap:6px!important;flex-wrap:nowrap!important}
 .st-key-nav button{border:0!important;background:transparent!important;color:var(--navy)!important;padding:0 14px!important;min-height:44px;border-radius:10px;box-shadow:none!important}
 .st-key-nav button p{font-size:15.5px;font-weight:600;white-space:nowrap}.st-key-nav button:hover{background:#EFF8FE!important}
-.st-key-langbox{width:132px!important;flex:none!important;margin-left:auto!important}
-.st-key-langbox [data-baseweb="select"]>div{border-radius:12px;background:#fff;border-color:var(--line);cursor:pointer}
+.st-key-langbox{width:148px!important;flex:none!important;margin-left:auto!important}
+.st-key-langbox [data-baseweb="select"]>div{border-radius:12px;background:#fff;border-color:var(--line);cursor:pointer;align-items:center;padding-left:12px}
+.st-key-langbox [data-baseweb="select"]>div::before,body:has(.st-key-langbox [aria-expanded="true"]) [data-testid="stSelectboxVirtualDropdown"] li::before{content:"";flex:none;width:21px;height:14px;border-radius:2px;background:center/cover no-repeat;box-shadow:0 0 0 1px rgba(26,43,74,.12)}
+body:has(.st-key-langbox [aria-expanded="true"]) [data-testid="stSelectboxVirtualDropdown"] li{display:flex;align-items:center;gap:8px}
+.st-key-langbox [data-baseweb="select"]>div>div:first-child{padding-left:8px}
 
 /* 제목 영역 */
 .gg-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:center}
@@ -116,7 +119,7 @@ border-bottom:1px solid var(--line);padding:0 max(24px,calc((100% - 1152px)/2));
 .st-key-maingrid [data-testid="stColumn"],.st-key-strip [data-testid="stColumn"]{width:100%!important;flex:none!important;min-width:0!important}
 .gg-cards.three{grid-template-columns:1fr}.gg-brand span{display:none}}
 @media(max-width:720px){
-.gg-logo{width:34px;height:34px}.gg-brand{gap:8px}.gg-brand b{font-size:16px}.st-key-langbox{width:116px!important}.st-key-topbar>:nth-child(3){min-width:116px}
+.gg-logo{width:34px;height:34px}.gg-brand{gap:8px}.gg-brand b{font-size:16px}.st-key-langbox{width:138px!important}.st-key-topbar>:nth-child(3){min-width:138px}
 [data-testid="stMainBlockContainer"]{padding:128px 16px 24px}
 .st-key-topbar{height:108px;flex-wrap:wrap!important;padding:8px 16px 4px;gap:0 8px!important}
 .st-key-topbar>:nth-child(2){order:3;flex:1 0 100%!important;width:100%!important}.st-key-nav{width:100%!important;justify-content:space-between}

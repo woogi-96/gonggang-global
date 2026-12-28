@@ -8,9 +8,12 @@ from functools import lru_cache
 NAVY, BLUE, MINT = "#1A2B4A", "#29B6F6", "#26C6A2"
 
 
+def _uri(svg):
+    return f"data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()}"
+
+
 def _img(svg, cls="", alt=""):
-    data = base64.b64encode(svg.encode()).decode()
-    return f'<img class="{cls}" alt="{alt}" src="data:image/svg+xml;base64,{data}">'
+    return f'<img class="{cls}" alt="{alt}" src="{_uri(svg)}">'
 
 
 def _svg(w, h, body):
@@ -31,6 +34,8 @@ def logo():
 
 
 FLAGS = {
+    "cn": '<rect width="30" height="20" fill="#EE1C25"/><path d="M5.0 2.0L5.7 4.1L7.9 4.1L6.1 5.4L6.8 7.4L5.0 6.1L3.2 7.4L3.9 5.4L2.1 4.1L4.3 4.1zM10.0 0.8L10.3 1.6L11.1 1.6L10.4 2.1L10.7 3.0L10.0 2.5L9.3 3.0L9.6 2.1L8.9 1.6L9.7 1.6zM12.0 2.8L12.3 3.6L13.1 3.6L12.4 4.1L12.7 5.0L12.0 4.5L11.3 5.0L11.6 4.1L10.9 3.6L11.7 3.6zM12.0 5.8L12.3 6.6L13.1 6.6L12.4 7.1L12.7 8.0L12.0 7.5L11.3 8.0L11.6 7.1L10.9 6.6L11.7 6.6zM10.0 7.8L10.3 8.6L11.1 8.6L10.4 9.1L10.7 10.0L10.0 9.5L9.3 10.0L9.6 9.1L8.9 8.6L9.7 8.6z" fill="#FF0"/>',
+    "us": '<rect width="30" height="20" fill="#B22234"/><path d="M0 2.31h30M0 5.38h30M0 8.46h30M0 11.54h30M0 14.62h30M0 17.69h30" stroke="#fff" stroke-width="1.54"/><rect width="13" height="10.77" fill="#3C3B6E"/><path d="M2 2h.01M5 2h.01M8 2h.01M11 2h.01M2 5.4h.01M5 5.4h.01M8 5.4h.01M11 5.4h.01M2 8.8h.01M5 8.8h.01M8 8.8h.01M11 8.8h.01" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>',
     "jp": '<rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#D9213B"/>',
     "vn": '<rect width="30" height="20" fill="#DA251D"/><path d="M15 4l1.4 4.2h4.4l-3.6 2.6 1.4 4.2L15 12.4 11.4 15l1.4-4.2-3.6-2.6h4.4z" fill="#FF0"/>',
     "tw": '<rect width="30" height="20" fill="#E3262D"/><rect width="15" height="10" fill="#1B2A8F"/><g stroke="#fff" stroke-width="1"><path d="M7.5 1.4v7.2M3.9 5h7.2M5 2.5l5 5M10 2.5l-5 5"/></g><circle cx="7.5" cy="5" r="1.9" fill="#fff"/>',
@@ -43,6 +48,11 @@ FLAGS = {
 @lru_cache(None)
 def flag(code):
     return _img(_svg(30, 20, FLAGS[code]), "gg-flag")
+
+
+@lru_cache(None)
+def flag_uri(code):
+    return _uri(_svg(30, 20, FLAGS[code]))
 
 
 # 배경, 머리색, 옷, 머리 모양(long/short/bun), 안경

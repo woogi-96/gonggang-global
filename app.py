@@ -10,6 +10,7 @@
 """
 import html
 import re
+import smtplib
 import uuid
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -19,7 +20,8 @@ import streamlit as st
 
 import art
 import db
-from i18n import CARDS, CITIES, COUNTRIES, INTERESTS, LANGS, LEVEL_TEXT, PHRASE_LANGS, TEXT, WEEKDAYS, fmt_date
+import mail
+from i18n import CARDS, CITIES, COUNTRIES, INTERESTS, LANG_FLAGS, LANGS, LEVEL_TEXT, PHRASE_LANGS, TEXT, WEEKDAYS, fmt_date
 from matching import HOME_TZ, LEVELS, SLOT, recommend
 
 st.set_page_config(page_title="GongGang Global", page_icon="🌏", layout="wide", initial_sidebar_state="collapsed")
@@ -177,25 +179,79 @@ def hero():
     )
 
 
-def verify():
-    """시연용 모의 인증. 형식만 확인하며 메일을 보내거나 주소를 저장하지 않는다."""
-    S.verified = bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", S.get("v_email", "").strip()))
-    S.verify_bad = not S.verified
-    S.v_email = ""
+def smtp_config():
+    """메일 발송 설정. 없으면 None이고, 그때는 주소 형식만 보는 시연 모드로 동작한다."""
+    try:
+        return dict(st.secrets["smtp"])
+    except (KeyError, FileNotFoundError):
+        return None
+
+
+@st.cache_resource
+def limiter():
+    return mail.Limiter()
+
+
+def send_code():
+    email = S.get("v_email", "").strip().lower()
+    cfg = smtp_config()
+    if not mail.is_school(email):
+        S.v_msg = "verify_bad"
+    elif not cfg:
+        S.verified, S.v_email = "demo", ""
+    elif not limiter().allow(email):
+        S.v_msg = "verify_wait"
+    else:
+        ticket = mail.new_ticket()
+        try:
+            mail.send(cfg, email, t("mail_subject"), t("mail_body", code=ticket["code"], n=mail.CODE_MINUTES))
+        except (smtplib.SMTPException, OSError, KeyError, ValueError) as e:
+            # 주소는 기록하지 않고 오류 종류만 남긴다.
+            print("mail send failed:", type(e).__name__)
+            S.v_msg = "verify_fail"
+        else:
+            S.v_ticket, S.v_to, S.v_msg, S.v_email = ticket, email, None, ""
+
+
+def check_code():
+    result = mail.check(S.v_ticket, S.get("v_code", ""))
+    S.v_code = ""
+    S.v_msg = None if result == "ok" else f"verify_{result}"
+    if result == "ok":
+        S.verified = "mail"
+    if result != "wrong":
+        reset_code()
+
+
+def reset_code():
+    S.pop("v_ticket", None)
+    S.pop("v_to", None)
+
+
+def verify_box():
+    if S.verified:
+        label = t("verified_demo") if S.verified == "demo" else t("verified")
+        st.html(f'<span class="gg-ok">{label} {art.icon("check", art.MINT)}</span>')
+        return
+    live = smtp_config() is not None
+    with st.popover(t("verify") if live else t("verify_demo"), icon=":material/verified_user:"):
+        if "v_ticket" in S:
+            st.caption(t("verify_sent", to=S.v_to, n=mail.CODE_MINUTES))
+            st.text_input(t("code"), key="v_code", max_chars=6)
+            st.button(t("code_btn"), key="do_check", type="primary", on_click=check_code)
+            st.button(t("code_again"), key="do_reset", on_click=reset_code)
+        else:
+            st.caption(t("verify_note") if live else t("verify_note_demo"))
+            st.text_input(t("email"), key="v_email", placeholder="name@example.ac.kr", max_chars=120)
+            st.button(t("verify_btn") if live else t("verify_btn_demo"), key="do_verify", on_click=send_code)
+        if S.get("v_msg"):
+            st.error(t(S.v_msg))
 
 
 def profile_card():
     with st.container(key="profile_card"):
         st.html(f'<div class="gg-head"><div class="gg-box">{art.icon("user")}</div><div><h2>{t("profile_title")}</h2><p>{t("profile_sub")}</p></div></div>')
-        if S.verified:
-            st.html(f'<span class="gg-ok">{t("verified")} {art.icon("check", art.MINT)}</span>')
-        else:
-            with st.popover(t("verify"), icon=":material/verified_user:"):
-                st.caption(t("verify_note"))
-                st.text_input(t("email"), key="v_email", placeholder="name@example.ac.kr")
-                st.button(t("verify_btn"), key="do_verify", on_click=verify)
-                if S.get("verify_bad"):
-                    st.error(t("verify_bad"))
+        verify_box()
         st.text_input(t("school"), key="p_school", placeholder=t("school_ph"), max_chars=60)
         st.pills(t("interests"), list(INTERESTS), format_func=lambda k: INTERESTS[k][L], selection_mode="multi", key="p_interests")
         st.pills(t("days"), list(range(7)), format_func=lambda d: WEEKDAYS[L][d], selection_mode="multi", key="p_days")
@@ -335,7 +391,7 @@ def cards_page():
 
 
 def footer():
-    st.html(f'<div class="gg-foot">{t("footer_demo")}<br>© 2026 GongGang Global · {t("footer_name")}</div>')
+    st.html(f'<div class="gg-foot">{t("footer_demo")} {t("footer_mail") if smtp_config() else t("footer_mail_demo")}<br>© 2026 GongGang Global · {t("footer_name")}</div>')
 
 
 # ---------- 그리기 ----------
@@ -343,6 +399,10 @@ css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
 current = "match" if S.page == "book" else S.page
 css += f".st-key-nav_{current} button p{{color:#1597DB!important;font-weight:800!important}}.st-key-nav_{current} button{{box-shadow:inset 0 -3px 0 -0px #29B6F6!important;border-radius:0!important}}"
 css += f":root{{--font:{FONTS[L]};--wb:{'keep-all' if L == 'ko' else 'normal'}}}"
+# 언어 선택 상자는 글자만 넣을 수 있어 국기 그림은 CSS로 붙인다. (이모지 국기는 윈도우에서 글자로 보인다)
+css += f'.st-key-langbox [data-baseweb="select"]>div::before{{background-image:url("{art.flag_uri(LANG_FLAGS[L])}")}}'
+for i, code in enumerate(LANGS, 1):
+    css += f'body:has(.st-key-langbox [aria-expanded="true"]) [data-testid="stSelectboxVirtualDropdown"] li:nth-child({i})::before{{background-image:url("{art.flag_uri(LANG_FLAGS[code])}")}}'
 st.html(f"<style>{css}</style>")
 topbar()
 if S.page == "home":
