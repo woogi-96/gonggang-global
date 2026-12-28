@@ -10,6 +10,8 @@ gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
+# 오류 글에 데이터베이스 주소 같은 내용이 섞일 수 있어 화면에는 자세히 보이지 않는다. 내용은 서버 기록에 남는다.
+showErrorDetails = "none"
 
 [server]
 enableStaticServing = true
