@@ -4,6 +4,8 @@ Turn a free 30 minutes between classes into a conversation with a student at a p
 
 "GongGang" (공강) is Korean for the gap between two classes. Built for Cosmo Hacks 2026, College+ division, theme *Tech for Student & Community Life*.
 
+Live demo: https://gonggang-global.streamlit.app/?lang=en
+
 > Demo only. Every person, university and partnership in this app is fictional.
 
 ## The problem
@@ -12,9 +14,12 @@ Universities sign partnership agreements, but their students often have nowhere 
 
 ## What it does
 
-1. **Profile**: university, interests, languages with levels, and weekly free time.
-2. **Matches**: up to three partner-university students who share at least 30 free minutes with you in the next two weeks, with the reason for each match.
-3. **Meeting**: confirm a 30-minute slot, shown in both local times, and get conversation cards in the languages you share.
+1. **Profile**: interests, free days and hours, and language level.
+2. **Matches**: up to three students who share at least 30 free minutes with you in the next two weeks, with the reason for each match.
+3. **Meetup**: confirm a 30-minute slot, shown in both local times.
+4. **Talk cards**: ready-made topics with a phrase in your partner's language.
+
+The interface is available in Korean, Chinese, English and Japanese.
 
 ## Run it
 
@@ -23,53 +28,67 @@ Requires Python 3.9 or later.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/streamlit run app.py
-```
-
-Open http://localhost:8501/?lang=en for English. Click **Fill with demo profile** to follow the demo.
-
-### Web version
-
-`web/index.html` runs the same `app.py` inside the visitor's browser with [stlite](https://github.com/whitphx/stlite), so it needs no server. `vercel.json` publishes it as a static site. The app source is downloaded by the browser, so visitors can read it. To try it locally:
-
-```bash
-sh web/build.sh
-python3 -m http.server 8600 --directory public
+.venv/bin/python -m streamlit run app.py
 ```
 
 Tests:
 
 ```bash
-.venv/bin/pip install pytest
-.venv/bin/python -m pytest
+.venv/bin/python -m unittest
 ```
 
 ## How matching works
 
-- Weekly free time is converted to UTC for each actual date, so daylight saving time and date changes are handled.
-- Students at non-partner universities, or with no shared 30 minutes, are left out. Times already booked by either student are hidden.
-- Everyone else is scored: `0.6 × interests + 0.4 × language`.
-  - Interests: the share of your interests that the other student also has.
-  - Language: for the best shared language, the level of the weaker speaker (beginner 1/3, intermediate 2/3, advanced or native 1). No shared language scores 0.
-- The conflict check and the save happen in one SQLite transaction, which prevents double booking.
+- Your free time (Korea time) and each partner's free time (their local time) are converted to UTC for each actual date in the next two weeks.
+- Partners with no shared 30 minutes are left out.
+- Everyone else is scored out of 100:
+  - Interests, 60 points: the share of your interests that the partner also has.
+  - Language level, 40 points: full marks for the same level, 80% for one step apart, 40% for two steps.
+- A new meetup is refused if it overlaps one you already have.
 
 | File | Role |
 |---|---|
-| `app.py` | Streamlit screens (Korean and English) |
-| `gonggang/timeslots.py` | Time zone conversion and overlap search |
-| `gonggang/matching.py` | Partner filter and scoring |
-| `gonggang/db.py` | SQLite storage and booking |
-| `gonggang/cards.py` | Pre-written conversation cards |
-| `web/`, `vercel.json` | Browser-only web version |
-| `gonggang/seed.py`, `catalog.py` | Fictional students, universities and options |
+| `app.py`, `style.css`, `art.py` | Streamlit screens, styling and SVG drawings |
+| `matching.py` | Time zone conversion, overlap search and scoring |
+| `db.py` | SQLite storage and fictional partners |
+| `i18n.py` | Text in four languages and talk cards |
 
 ## Privacy and limits
 
-- Web version: what you enter stays in your own browser and is not sent to a server.
-- Version run with `streamlit run`: each visitor gets a separate data file, identified by the `space` value in the URL. Anyone with that URL can open the same data. Files older than 7 days are deleted when a new visitor arrives.
-- University email verification is a mock. No email is sent and no address is collected.
-- Because data is separate per visitor, real visitors are not matched with each other in this demo. A real service would need student verification, accounts, and reporting and blocking tools.
+- The profile you enter is not saved to the database. Only confirmed meetups are saved, under a random ID in the `sid` part of the URL. Anyone with that full URL can see and cancel those meetups.
+- University email verification is a mock. No email is sent and the address is not saved.
+- Visitors are matched with fictional students, not with each other. A real service would need student verification, accounts, and reporting and blocking tools.
+- Translations and talk cards have not been checked by native speakers.
 
 ## Use of AI
 
-Generative AI (Claude Code) was used to write the application code, tests, interface text, conversation cards and this README, based on a proposal prepared by the team. The app itself does not call any AI service.
+Generative AI (Claude Code) was used to write the code, styling, SVG drawings, translations, talk cards, fictional profiles and this README, based on a proposal and a UI mockup provided by the team. The app itself does not call any AI service.
+
+---
+
+# 한국어 안내
+
+자매대학 학생끼리 서로 가능한 30분을 찾아 주는 교류 매칭 시연 앱입니다. Streamlit, SQLite, Python으로 만들었고 유료 API는 쓰지 않습니다.
+
+**실행** (macOS): `run.command`를 더블클릭하거나 위의 "Run it" 명령을 실행합니다.
+
+**매칭 방식**
+
+1. 내 가능 시간(한국 시간)과 상대의 현지 시간을 UTC로 바꿉니다.
+2. 앞으로 2주 안에 30분 이상 겹치는 상대만 남기고, 이미 지난 시간은 뺍니다.
+3. 관심사 60점 = 60 × (공통 관심사 수 ÷ 내가 고른 관심사 수)
+4. 언어 40점 = 수준이 같으면 40, 한 단계 차이면 32, 두 단계 차이면 16
+5. 점수가 높은 3명을 추천합니다.
+
+**데이터**
+
+- 화면의 인물과 대학은 모두 가상 예시입니다.
+- 임의 세션 번호, 상대 번호, 약속 시각만 저장합니다. 학교, 이메일, 관심사는 저장하지 않습니다.
+- `sid`가 든 주소를 공유하면 그 약속 목록도 보이고 취소할 수 있습니다.
+- 학교 이메일 인증은 형식만 확인하는 시연용 모의 기능입니다.
+
+**생성형 AI 사용 공개**
+
+- 코드, 화면 스타일, SVG 그림, 번역 초안, 대화 카드, 가상 인물, 이 문서는 Anthropic Claude(Claude Code)로 작성했습니다.
+- 기획서와 UI 목업 이미지는 제작자가 제공했습니다.
+- 앱은 실행 중에 생성형 AI를 호출하지 않습니다. 번역과 외국어 표현은 원어민 검수를 거치지 않았습니다.

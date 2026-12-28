@@ -1,348 +1,360 @@
-"""GongGang Global 화면. 실행: streamlit run app.py"""
+"""GongGang Global (공강 글로벌) - 자매대학 학생 30분 교류 매칭 시연 앱.
+
+실행: streamlit run app.py
+
+[생성형 AI 사용 공개]
+- 개발: 이 앱의 코드·화면 스타일·SVG 그림·번역 초안·대화 카드·가상 인물은
+  생성형 AI(Anthropic Claude, Claude Code)가 사용자의 기획서와 UI 목업 이미지를 바탕으로 작성했다.
+- 실행: 앱은 실행 중에 생성형 AI나 유료 API를 전혀 호출하지 않는다.
+  추천은 matching.py의 규칙 계산이고, 대화 카드는 i18n.py에 미리 만들어 둔 문구다.
+"""
+import html
+import re
 import uuid
-from datetime import datetime
+from datetime import datetime, time, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from gonggang import cards
-from gonggang.catalog import INTERESTS, LANGUAGES, LEVELS, UNIVERSITIES
-from gonggang.db import DATA_DIR, SlotTaken, Store, remove_old_files, valid_space
-from gonggang.matching import recommend
-from gonggang.seed import DEMO_PROFILE
-from gonggang.timeslots import MEETING, UTC
+import art
+import db
+from i18n import CARDS, CITIES, COUNTRIES, INTERESTS, LANGS, LEVEL_TEXT, PHRASE_LANGS, TEXT, WEEKDAYS, fmt_date
+from matching import HOME_TZ, LEVELS, SLOT, recommend
 
-TEXT = {
-    "tagline": ("자매대학 학생과 공강 30분, 바로 약속 잡기",
-                "Turn a free 30 minutes into a chat with a partner-university student"),
-    "demo_note": ("시연용 서비스입니다. 모든 인물과 대학은 가상이며, 협약 관계도 예시입니다. 실제 개인정보를 입력하지 마세요.",
-                  "Demo only. All people, universities and partnerships are fictional. Please do not enter real personal data."),
-    "profile": ("① 프로필", "① Profile"),
-    "match": ("② 추천", "② Matches"),
-    "meetings": ("③ 내 약속", "③ My meetings"),
-    "viewer": ("누구의 화면으로 볼까요?", "View as"),
-    "viewer_help": ("상대 학생에게 어떻게 보이는지 확인하는 시연용 기능입니다.",
-                    "Demo feature: see the service from the other student's side."),
-    "me": ("나", "me"),
-    "reset": ("처음 상태로 되돌리기", "Reset demo"),
-    "fill": ("데모 값 채우기", "Fill with demo profile"),
-    "nickname": ("별명 (실명 대신)", "Nickname (not your real name)"),
-    "university": ("학교", "University"),
-    "interests": ("관심사", "Interests"),
-    "languages": ("대화할 수 있는 언어", "Languages you can speak"),
-    "choose": ("골라 주세요", "Choose options"),
-    "level": ("수준", "level"),
-    "slots": ("매주 가능한 시간 (내 학교 현지 시각)", "Weekly free time (local time at your university)"),
-    "day": ("요일", "Day"),
-    "start": ("시작", "Start"),
-    "end": ("끝", "End"),
-    "add": ("시간 추가", "Add time"),
-    "remove": ("삭제", "Remove"),
-    "no_slots": ("아직 추가한 시간이 없습니다.", "No free time added yet."),
-    "bad_range": ("끝 시각은 시작 시각보다 늦어야 합니다.", "End time must be after start time."),
-    "save": ("저장하고 추천 보기", "Save and see matches"),
-    "missing": ("입력이 필요한 항목: ", "Please fill in: "),
-    "verify": ("학교 이메일 인증 (시연용 모의)", "Verify university email (mock)"),
-    "verified": ("인증됨 (모의)", "Verified (mock)"),
-    "verify_note": ("실제 메일은 보내지 않고, 이메일 주소도 받지 않습니다.",
-                    "No email is sent and no address is collected."),
-    "need_profile": ("먼저 프로필을 저장해 주세요.", "Please save your profile first."),
-    "go_profile": ("프로필 입력하기", "Go to profile"),
-    "match_title": ("시간이 맞는 협약대학 학생", "Partner students who are free when you are"),
-    "no_match": ("앞으로 2주 안에 30분 이상 겹치는 학생이 없습니다. 가능한 시간을 더 추가해 보세요.",
-                 "No one shares a free 30 minutes with you in the next two weeks. Try adding more free time."),
-    "excluded": ("시간이 겹치지 않아 제외한 협약대학 학생: {}명", "Partner students left out because no time overlaps: {}"),
-    "common": ("공통 관심사", "Shared interests"),
-    "none": ("없음", "none"),
-    "speak": ("함께 쓸 언어", "Shared language"),
-    "no_language": ("없음. 대화 카드를 활용해 보세요.", "none. The conversation cards can help."),
-    "score": ("매칭 점수", "Match score"),
-    "score_detail": ("관심사 {}% × 0.6 + 언어 {}% × 0.4", "Interests {}% × 0.6 + language {}% × 0.4"),
-    "time": ("약속 시간", "Meeting time"),
-    "book": ("30분 약속 확정", "Confirm 30-minute meeting"),
-    "booked": ("약속을 확정했습니다.", "Your meeting is confirmed."),
-    "taken": ("방금 다른 약속이 잡힌 시간입니다. 다른 시간을 골라 주세요.",
-              "That time was just taken. Please pick another one."),
-    "no_meetings": ("확정된 약속이 없습니다.", "No confirmed meetings yet."),
-    "cancel": ("약속 취소", "Cancel meeting"),
-    "topics": ("대화 주제 카드", "Conversation topics"),
-    "phrases": ("도움 되는 표현", "Handy phrases"),
+st.set_page_config(page_title="GongGang Global", page_icon="🌏", layout="wide", initial_sidebar_state="collapsed")
+
+S = st.session_state
+PAGES = ["home", "match", "appts", "cards"]
+DEFAULTS = {
+    "p_interests": ["kpop", "data"], "p_days": [1, 3], "p_start": time(14, 0), "p_end": time(14, 30),
+    "p_level": "intermediate", "phrase_country": "jp",
 }
 
 
-lang = "ko"  # main()이 실행마다 정한다. Streamlit은 방문자별로 이 파일을 따로 실행한다.
+@st.cache_resource
+def setup():
+    db.init()
+    return True
 
 
-def t(key):
-    return pick(TEXT[key])
+setup()
+PARTNERS = {p["id"]: p for p in db.partners()}
 
 
-def pick(pair):
-    return pair[1 if lang == "en" else 0]
+# ---------- 상태 ----------
+if "page" not in S:
+    q = st.query_params
+    S.lang = q.get("lang") if q.get("lang") in LANGS else "ko"
+    S.prev_lang = S.lang
+    # 이름이나 이메일이 아닌 임의 번호로만 약속을 구분한다. 주소에 넣어 새로고침해도 약속이 남는다.
+    S.sid = q.get("sid") if re.fullmatch(r"[0-9a-f]{32}", q.get("sid", "")) else uuid.uuid4().hex
+    S.page, S.verified = "home", False
+    S.p_school = TEXT["school_sample"][S.lang]
+    for k, v in DEFAULTS.items():
+        S[k] = v
+# 다른 화면에 가 있거나 언어가 바뀌어도 입력값이 사라지지 않게 다시 넣어 둔다.
+for k in ["lang", "p_school", *DEFAULTS]:
+    if k in S:
+        S[k] = S[k]
+st.query_params.from_dict({"lang": S.lang, "sid": S.sid})
+L = S.lang
 
 
-def weekday(index):
-    return pick(("월화수목금토일"[index], ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[index]))
+def t(key, **kw):
+    return TEXT[key][L].format(**kw)
 
 
-def clock(minutes):
-    return f"{minutes // 60:02d}:{minutes % 60:02d}"
-
-
-def university(student):
-    return pick(UNIVERSITIES[student["university"]]["label"])
-
-
-def local_time(start, student):
-    tz = ZoneInfo(UNIVERSITIES[student["university"]]["tz"])
-    begin, end = start.astimezone(tz), (start + MEETING).astimezone(tz)
-    return f"{begin.month}/{begin.day} ({weekday(begin.weekday())}) {begin:%H:%M}–{end:%H:%M}"
-
-
-def both_times(start, me, other):
-    return f"{me['nickname']} {local_time(start, me)}  ·  {other['nickname']} {local_time(start, other)}"
-
-
-def open_store():
-    """방문자별 저장 공간. 주소의 space 값 덕분에 새로고침해도 이어진다."""
-    space = st.query_params.get("space")
-    if not valid_space(space):
-        space = st.session_state.get("space") or uuid.uuid4().hex
-        st.query_params["space"] = space
-        remove_old_files()
-    st.session_state.space = space
-    return Store(DATA_DIR / f"{space}.db")
+def esc(s):
+    return html.escape(str(s))
 
 
 def go(page):
-    st.session_state.page = page
+    S.page = page
+    S.pop("flash", None)
 
 
-def load_form(profile):
-    state = st.session_state
-    state.p_nickname = profile["nickname"]
-    state.p_university = profile["university"]
-    state.p_interests = list(profile["interests"])
-    state.p_languages = list(profile["languages"])
-    for code, level in profile["languages"].items():
-        state[f"p_level_{code}"] = level
-    state.slots = [tuple(s) for s in profile["slots"]]
+def on_lang():
+    # 예시 학교 이름을 그대로 두었다면 그것도 새 언어로 바꾼다.
+    if S.p_school == TEXT["school_sample"][S.prev_lang]:
+        S.p_school = TEXT["school_sample"][S.lang]
+    S.prev_lang = S.lang
 
 
-def add_slot():
-    state = st.session_state
-    new = (state.s_day, state.s_start, state.s_end)
-    state.slot_error = new[2] <= new[1]
-    if not state.slot_error and new not in state.slots:
-        state.slots = sorted(state.slots + [new])
+def profile():
+    return {"interests": list(S.p_interests or []), "days": sorted(S.p_days or []), "start": S.p_start, "end": S.p_end, "level": S.p_level}
 
 
-def remove_slot(item):
-    st.session_state.slots = [s for s in st.session_state.slots if s != item]
+def profile_errors():
+    p, errs = profile(), []
+    if not S.p_school.strip():
+        errs.append("err_school")
+    if not p["interests"]:
+        errs.append("err_interests")
+    if not p["days"]:
+        errs.append("err_days")
+    minutes = lambda x: x.hour * 60 + x.minute
+    if not p["start"] or not p["end"] or minutes(p["end"]) - minutes(p["start"]) < 30:
+        errs.append("err_time")
+    if not p["level"]:
+        errs.append("err_level")
+    return errs
 
 
-def save_profile(store, mine):
-    state = st.session_state
-    profile = {
-        "nickname": state.p_nickname.strip(), "university": state.p_university,
-        "interests": state.p_interests,
-        "languages": {code: state[f"p_level_{code}"] for code in state.p_languages},
-        "slots": state.slots,
-    }
-    state.missing = [key for key in ("nickname", "interests", "languages", "slots") if not profile[key]]
-    if not state.missing:
-        state.viewer = store.save_student(profile, mine["id"] if mine else None)
-        go("match")
+def find():
+    S.errors = profile_errors()
+    if not S.errors:
+        S.searched = profile()
+        S.results = recommend(S.searched, list(PARTNERS.values()))
 
 
-def book(store, viewer_id, other_id, time_key):
-    state = st.session_state
-    start = state[time_key]
-    try:
-        if start <= datetime.now(UTC):
-            raise SlotTaken
-        store.book(viewer_id, other_id, start)
-    except SlotTaken:
-        state.taken = True
-    else:
-        state.booked = True
-        go("meetings")
+if "results" not in S:
+    find()
 
 
-def reset_demo(store):
-    store.reset()
-    for key in [k for k in st.session_state if k.startswith(("p_", "s_", "time_")) or k in ("slots", "viewer")]:
-        del st.session_state[key]
-    go("profile")
+# ---------- 표시용 도우미 ----------
+# 한자·성조 기호가 다른 언어 글꼴과 섞이지 않게 언어마다 글꼴을 따로 고른다.
+FONTS = {
+    "ko": "Pretendard,'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',system-ui,sans-serif",
+    "ja": "'Hiragino Sans','Noto Sans JP','Yu Gothic',Meiryo,system-ui,sans-serif",
+    "zh": "'PingFang SC','Noto Sans SC','Microsoft YaHei',system-ui,sans-serif",
+    "zh-Hant": "'PingFang TC','Noto Sans TC','Microsoft JhengHei',system-ui,sans-serif",
+    "en": "system-ui,'Segoe UI','Noto Sans','Noto Sans Thai',sans-serif",
+}
+PHRASE_FONT = {"jp": "ja", "tw": "zh-Hant", "kr": "ko", "vn": "en", "th": "en"}
 
 
-def profile_page(store, mine):
-    state = st.session_state
-    if "p_nickname" not in state:
-        blank = {"nickname": "", "university": "K", "interests": [], "languages": {}, "slots": []}
-        load_form(mine or blank)
-    # 화면 언어를 바꿔도 입력값이 남도록 다시 넣어 준다.
-    for key in [k for k in state if k.startswith("p_")]:
-        state[key] = state[key]
+def local(dt, tz):
+    return dt.astimezone(ZoneInfo(tz))
 
-    st.button(t("fill"), on_click=load_form, args=(DEMO_PROFILE,))
-    left, right = st.columns(2)
-    left.text_input(t("nickname"), key="p_nickname", max_chars=20)
-    right.selectbox(t("university"), list(UNIVERSITIES), key="p_university",
-                    format_func=lambda c: pick(UNIVERSITIES[c]["label"]))
-    st.multiselect(t("interests"), list(INTERESTS), key="p_interests", placeholder=t("choose"),
-                   format_func=lambda c: pick(INTERESTS[c]))
-    st.multiselect(t("languages"), list(LANGUAGES), key="p_languages", placeholder=t("choose"),
-                   format_func=lambda c: pick(LANGUAGES[c]))
-    if state.p_languages:
-        for column, code in zip(st.columns(len(state.p_languages)), state.p_languages):
-            state.setdefault(f"p_level_{code}", 2)
-            column.selectbox(f"{pick(LANGUAGES[code])} {t('level')}", list(LEVELS), key=f"p_level_{code}",
-                             format_func=lambda n: pick(LEVELS[n]))
 
-    st.markdown(f"**{t('slots')}**")
-    day, start, end, add = st.columns(4, vertical_alignment="bottom")
-    day.selectbox(t("day"), range(7), key="s_day", format_func=weekday)
-    start.selectbox(t("start"), range(0, 1440, 30), key="s_start", index=28, format_func=clock)
-    end.selectbox(t("end"), range(30, 1441, 30), key="s_end", index=28, format_func=clock)
-    add.button(t("add"), on_click=add_slot, width="stretch")
-    if state.pop("slot_error", False):
-        st.error(t("bad_range"))
-    if not state.slots:
-        st.caption(t("no_slots"))
-    for item in state.slots:
-        label, button = st.columns([3, 1], vertical_alignment="center")
-        label.write(f"{weekday(item[0])} {clock(item[1])}–{clock(item[2])}")
-        button.button(t("remove"), key=f"s_remove_{item}", on_click=remove_slot, args=(item,), width="stretch")
+def clock(dt, tz):
+    s = local(dt, tz)
+    return f"{s:%H:%M}~{s + SLOT:%H:%M}"
 
-    st.button(t("save"), type="primary", on_click=save_profile, args=(store, mine))
-    missing = state.pop("missing", None)
-    if missing:
-        st.error(t("missing") + ", ".join(t(key) for key in missing))
 
-    if mine:
-        st.divider()
-        if mine["verified"]:
-            st.success(t("verified"))
+def uni(p):
+    return f"{t('uni', x=p['uni'])}, {COUNTRIES[p['country']][L]}"
+
+
+def side(dt, tz, country):
+    return f"<span>{art.flag(country)}{COUNTRIES[country][L]} <b>{WEEKDAYS[L][local(dt, tz).weekday()]} {clock(dt, tz)}</b></span>"
+
+
+def both_big(dt, p):
+    box = lambda tz, c, who: (
+        f"<div><small>{art.flag(c)}{COUNTRIES[c][L]} · {who}</small><strong>{clock(dt, tz)}</strong><span>{fmt_date(local(dt, tz), L)}</span></div>"
+    )
+    return f'<div class="gg-both">{box(HOME_TZ, "kr", t("you"))}<em>=</em>{box(p["tz"], p["country"], p["name"])}</div>'
+
+
+def talk_card(c, country):
+    return (
+        f'<div class="gg-card"><h3>{art.icon(c["icon"])}{c["title"][L]}</h3><p>{c["q"][L]}</p>'
+        f'<div class="gg-say"><small>{t("phrase")} · {PHRASE_LANGS[country][L]}</small><b style="font-family:{FONTS[PHRASE_FONT[country]]}">{c["p"][country]}</b><span>{c["m"][L]}</span></div></div>'
+    )
+
+
+# ---------- 화면 조각 ----------
+def topbar():
+    with st.container(key="topbar", horizontal=True, vertical_alignment="center"):
+        st.html(f'<div class="gg-brand">{art.logo()}<b>GongGang <i>Global</i></b><span>{t("brand_sub")}</span></div>', width="content")
+        with st.container(key="nav", horizontal=True):
+            for p in PAGES:
+                st.button(t(f"nav_{p}"), key=f"nav_{p}", on_click=go, args=(p,))
+        with st.container(key="langbox"):
+            st.selectbox(t("lang_label"), list(LANGS), format_func=LANGS.get, key="lang", on_change=on_lang, label_visibility="collapsed")
+
+
+def hero():
+    base = datetime(2026, 1, 6, 14, tzinfo=ZoneInfo(HOME_TZ))
+    chip = lambda cls, c, tz: f'<div class="gg-city {cls}"><div>{art.flag(c)}{CITIES[c][L]}</div><small>{local(base, tz):%H:%M}</small></div>'
+    st.html(
+        f'<section class="gg-hero"><div><span class="gg-pill">{art.icon("globe")}{t("hero_badge")}</span>'
+        f'<h1>{t("hero_1")}<br>{t("hero_pre")}<span class="gg-hl">{t("hero_2")}</span>{t("hero_3")} 👋🌏</h1><p class="gg-sub">{t("hero_sub")}</p>'
+        f'<div class="gg-chips"><span>{art.icon("clock")}{t("chip_30")}</span><span>{art.icon("heart")}{t("chip_interest")}</span><span>{art.icon("globe")}{t("chip_tz")}</span></div></div>'
+        f'<div class="gg-art">{art.hero()}{chip("a", "jp", "Asia/Tokyo")}{chip("b", "vn", "Asia/Ho_Chi_Minh")}{chip("c", "tw", "Asia/Taipei")}</div></section>'
+    )
+
+
+def verify():
+    """시연용 모의 인증. 형식만 확인하며 메일을 보내거나 주소를 저장하지 않는다."""
+    S.verified = bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", S.get("v_email", "").strip()))
+    S.verify_bad = not S.verified
+    S.v_email = ""
+
+
+def profile_card():
+    with st.container(key="profile_card"):
+        st.html(f'<div class="gg-head"><div class="gg-box">{art.icon("user")}</div><div><h2>{t("profile_title")}</h2><p>{t("profile_sub")}</p></div></div>')
+        if S.verified:
+            st.html(f'<span class="gg-ok">{t("verified")} {art.icon("check", art.MINT)}</span>')
         else:
-            st.button(t("verify"), on_click=store.verify, args=(mine["id"],))
-        st.caption(t("verify_note"))
+            with st.popover(t("verify"), icon=":material/verified_user:"):
+                st.caption(t("verify_note"))
+                st.text_input(t("email"), key="v_email", placeholder="name@example.ac.kr")
+                st.button(t("verify_btn"), key="do_verify", on_click=verify)
+                if S.get("verify_bad"):
+                    st.error(t("verify_bad"))
+        st.text_input(t("school"), key="p_school", placeholder=t("school_ph"), max_chars=60)
+        st.pills(t("interests"), list(INTERESTS), format_func=lambda k: INTERESTS[k][L], selection_mode="multi", key="p_interests")
+        st.pills(t("days"), list(range(7)), format_func=lambda d: WEEKDAYS[L][d], selection_mode="multi", key="p_days")
+        a, b = st.columns(2)
+        a.time_input(t("start"), key="p_start", step=1800)
+        b.time_input(t("end"), key="p_end", step=1800)
+        days = " · ".join(WEEKDAYS[L][d] for d in sorted(S.p_days or [])) or "-"
+        hours = f"{S.p_start:%H:%M}~{S.p_end:%H:%M}" if S.p_start and S.p_end else "-"
+        st.html(f'<div class="gg-kst">{art.icon("clock")}<span>{days} {hours}<br><small style="color:#56657B;font-weight:500">{t("kst_note")}</small></span></div>')
+        st.pills(t("level"), LEVELS, format_func=lambda k: LEVEL_TEXT[k][L], key="p_level")
+        st.button(t("find"), key="find", type="primary", icon=":material/auto_awesome:", width="stretch", on_click=find)
+        for e in S.get("errors", []):
+            st.error(t(e))
+        st.html(f'<p class="gg-note">{t("privacy")}</p>')
 
 
-def match_page(store, viewer, students):
-    now = datetime.now(UTC)
-    matches, excluded = recommend(viewer, students, now, store.busy())
-    st.subheader(t("match_title"))
-    if st.session_state.pop("taken", False):
-        st.error(t("taken"))
-    if not matches:
-        st.info(t("no_match"))
-    for match in matches:
-        other = match.student
-        with st.container(border=True):
-            info, score = st.columns([3, 1])
-            badge = f" · {t('verified')}" if other["verified"] else ""
-            info.markdown(f"#### {other['nickname']}")
-            info.caption(university(other) + badge)
-            common = ", ".join(pick(INTERESTS[i]) for i in match.common_interests) or t("none")
-            info.write(f"{t('common')}: **{common}**")
-            if match.language:
-                code = match.language
-                speak = (f"**{pick(LANGUAGES[code])}** ({viewer['nickname']} {pick(LEVELS[viewer['languages'][code]])}"
-                         f", {other['nickname']} {pick(LEVELS[other['languages'][code]])})")
-            else:
-                speak = t("no_language")
-            info.write(f"{t('speak')}: {speak}")
-            score.metric(t("score"), f"{match.score * 100:.0f}")
-            st.caption(t("score_detail").format(f"{match.interest_score * 100:.0f}", f"{match.language_score * 100:.0f}"))
-            time_key = f"time_{viewer['id']}_{other['id']}"
-            st.selectbox(t("time"), match.starts, key=time_key,
-                         format_func=lambda start, o=other: both_times(start, viewer, o))
-            st.button(t("book"), key=f"book_{viewer['id']}_{other['id']}", type="primary",
-                      on_click=book, args=(store, viewer["id"], other["id"], time_key))
-    if excluded:
-        st.caption(t("excluded").format(excluded))
+def start_booking(pid):
+    S.booking = next(r for r in S.results if r["partner_id"] == pid)
+    S.page = "book"
+    S.pop("flash", None)
+    S.pop("slot", None)
 
 
-def card(entry, codes):
-    with st.container(border=True):
-        st.markdown(f"**{entry[codes[0]]}**")
-        for code in codes[1:]:
-            st.caption(f"{pick(LANGUAGES[code])}: {entry[code]}")
+def partner_card(r):
+    p, s = PARTNERS[r["partner_id"]], r["slots"][0]
+    tags = "".join(f'<span class="gg-tag">{INTERESTS[i][L]}</span>' for i in r["common"]) or f'<span class="gg-tag n">{t("no_common")}</span>'
+    ring = f'background:conic-gradient(#26C6A2 0,#29B6F6 {r["score"]}%,#E6EEF5 {r["score"]}% 100%)'
+    with st.container(key=f"pc_{p['id']}"):
+        st.html(
+            f'<div class="gg-pc">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]} <span>· {uni(p)} {art.flag(p["country"])}</span></div><div class="gg-tags">{tags}</div></div>'
+            f'<div class="gg-score"><div class="gg-ring" style="{ring}"><b>{t("points", n=r["score"])}</b></div><small>{t("points_detail", i=r["interest_pts"], l=r["level_pts"])}</small></div>'
+            f'<div class="gg-time">{art.icon("clock")}<b>{t("overlap")}:</b>{side(s, HOME_TZ, "kr")}<em>=</em>{side(s, p["tz"], p["country"])}</div></div>'
+        )
+        st.button(t("book"), key=f"book_{p['id']}", type="primary", icon=":material/calendar_month:", width="stretch", on_click=start_booking, args=(p["id"],))
 
 
-def meetings_page(store, viewer, students):
-    if st.session_state.pop("booked", False):
-        st.success(t("booked"))
-    now = datetime.now(UTC)
-    upcoming = [m for m in store.meetings(viewer["id"]) if m["start"] + MEETING > now]
-    if not upcoming:
-        st.info(t("no_meetings"))
-        return
-    by_id = {s["id"]: s for s in students}
-    for meeting in upcoming:
-        other = by_id[meeting["student_b"] if meeting["student_a"] == viewer["id"] else meeting["student_a"]]
-        with st.container(border=True):
-            st.markdown(f"#### {other['nickname']} · {university(other)}")
-            for person in (viewer, other):
-                st.write(f"{person['nickname']}: **{local_time(meeting['start'], person)}**")
-            st.button(t("cancel"), key=f"cancel_{meeting['id']}", on_click=store.cancel, args=(meeting["id"],))
-            shared = max(
-                (c for c in viewer["languages"] if c in other["languages"]),
-                key=lambda c: min(viewer["languages"][c], other["languages"][c]), default=None,
-            )
-            codes = cards.card_languages(viewer["languages"], other["languages"], shared)
-            with st.expander(t("topics"), expanded=meeting is upcoming[0]):
-                for interest in cards.pick_topics(viewer["interests"], other["interests"]):
-                    st.caption(pick(INTERESTS[interest]))
-                    card(cards.TOPICS[interest], codes)
-            with st.expander(t("phrases")):
-                for phrase in cards.PHRASES:
-                    card(phrase, codes)
+def recommendations():
+    with st.container(key="reclist"):
+        count = f'<span class="gg-badge">{t("rec_badge")} · {t("rec_count", n=len(S.results))}</span>' if S.results else ""
+        st.html(f'<div class="gg-head"><div class="gg-box m">{art.icon("spark", art.MINT)}</div><h2>{t("rec_title")}</h2>{count}</div>')
+        if S.searched != profile():
+            st.html(f'<div class="gg-stale">{t("stale")}</div>')
+        for r in S.results:
+            partner_card(r)
+        if not S.results:
+            st.html(f'<div class="gg-empty"><h3>{t("empty_title")}</h3><p>{t("empty_sub")}</p></div>')
 
 
-def main():
-    global lang
-    st.set_page_config(page_title="GongGang Global", page_icon="🌏", layout="centered")
-    state = st.session_state
-    state.lang = state.get("lang") or ("en" if st.query_params.get("lang") == "en" else "ko")
-    lang = state.lang
-    state.page = state.get("page") or "profile"
-    store = open_store()
-    students = store.students()
-    by_id = {s["id"]: s for s in students}
-    mine = next((s for s in students if not s["is_sample"]), None)
+def main_grid():
+    with st.container(key="maingrid"):
+        left, right = st.columns([2, 3])
+        with left:
+            profile_card()
+        with right:
+            recommendations()
 
-    with st.sidebar:
-        st.radio("Language", ["ko", "en"], key="lang", horizontal=True,
-                 format_func={"ko": "한국어", "en": "English"}.get)
-        wanted = state.get("viewer")
-        if wanted not in by_id:
-            wanted = mine["id"] if mine else None
-        viewer = None
-        if mine:
-            state.viewer = wanted
-            order = [mine["id"]] + [i for i in by_id if i != mine["id"]]
-            st.selectbox(t("viewer"), order, key="viewer", help=t("viewer_help"),
-                         format_func=lambda i: f"{by_id[i]['nickname']} ({t('me') if i == mine['id'] else university(by_id[i])})")
-            viewer = by_id[state.viewer]
-        st.button(t("reset"), on_click=reset_demo, args=(store,))
 
-    st.title("GongGang Global")
-    st.write(t("tagline"))
-    st.warning(t("demo_note"))
-    st.radio("Step", ["profile", "match", "meetings"], key="page", horizontal=True, format_func=t,
-             label_visibility="collapsed")
+def strip():
+    step = lambda n, ic, col: f'<div><i>{n}</i>{art.icon(ic, col)}<b>{t(f"how{n}")}</b><small>{t(f"how{n}s")}</small></div>'
+    with st.container(key="strip"):
+        a, b, c = st.columns([45, 22, 33])
+        a.html(f'<div class="gg-how"><h3>{t("how")}</h3><div class="gg-steps">{step(1, "users", art.BLUE)}{step(2, "chat", art.MINT)}{step(3, "calendar", art.BLUE)}</div></div>')
+        lands = " · ".join(COUNTRIES[k][L] for k in dict.fromkeys(p["country"] for p in PARTNERS.values()))
+        faces = "".join(art.avatar(i) for i in (3, 5, 6))
+        b.html(f'<div class="gg-stat"><h3>{t("stat_1")}<br>{t("stat_2", n=len(PARTNERS))}</h3><p>{lands}</p><div class="gg-faces">{faces}</div></div>')
+        with c, st.container(key="banner"):
+            st.html(f'<div class="gg-ban">{art.icon("chat", "#0FA98A")}<div><h3>{t("banner_1")}</h3><p>{t("banner_2")}</p></div></div>')
+            st.button(t("banner_btn"), key="to_cards", on_click=go, args=("cards",))
 
-    if state.page == "profile":
-        profile_page(store, mine)
-    elif viewer is None:
-        st.info(t("need_profile"))
-        st.button(t("go_profile"), on_click=go, args=("profile",))
-    elif state.page == "match":
-        match_page(store, viewer, students)
+
+def page_title(title, sub):
+    st.html(f'<div class="gg-page"><h1>{t(title)}</h1><p>{t(sub)}</p></div>')
+
+
+def confirm(pid):
+    slot = S.slot if "slot" in S else S.booking["slots"][0]
+    if slot <= datetime.now(timezone.utc):
+        S.flash = "expired"
+    elif db.add_appointment(S.sid, pid, slot):
+        S.page, S.flash = "appts", "booked"
     else:
-        meetings_page(store, viewer, students)
+        S.flash = "conflict"
 
 
-main()
+def booking_page():
+    r = S.booking
+    p = PARTNERS[r["partner_id"]]
+    st.button(t("back"), key="back", icon=":material/arrow_back:", on_click=go, args=("match",))
+    page_title("confirm_title", "confirm_sub")
+    with st.container(key="maingrid"):
+        left, right = st.columns([3, 2])
+        with left, st.container(key="confirm_card"):
+            st.html(f'<div class="gg-who">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]}</div><span style="color:#6B7A90">{uni(p)}</span></div></div>')
+            place = st.container()
+            slot = st.selectbox(
+                t("pick_slot"), r["slots"], key="slot",
+                format_func=lambda s: f"{fmt_date(local(s, HOME_TZ), L)} {clock(s, HOME_TZ)}",
+            )
+            place.html(f'<div class="gg-date">{fmt_date(local(slot, HOME_TZ), L)}</div>{both_big(slot, p)}')
+            st.button(t("confirm_btn"), key="confirm", type="primary", icon=":material/check_circle:", width="stretch", on_click=confirm, args=(p["id"],))
+            if S.get("flash") in ("conflict", "expired"):
+                st.error(t(S.flash))
+        with right:
+            cards = "".join(talk_card(c, p["country"]) for c in CARDS[:3])
+            st.html(f'<div class="gg-head" style="margin-bottom:14px"><div class="gg-box m">{art.icon("chat", art.MINT)}</div><h2>{t("cards_for")}</h2></div><div class="gg-cards">{cards}</div>')
+
+
+def appointments_page():
+    page_title("appts_title", "appts_sub")
+    if S.get("flash") == "booked":
+        st.success(t("booked"), icon=":material/check_circle:")
+    items = db.appointments(S.sid)
+    if not items:
+        st.html(f'<div class="gg-empty"><h3>{t("appts_empty")}</h3><p>{t("appts_empty_sub")}</p></div>')
+        st.button(t("find"), key="to_match", type="primary", on_click=go, args=("match",))
+    now = datetime.now(timezone.utc)
+    items.sort(key=lambda a: (a["start"] + SLOT < now, a["start"]))
+    for a in items:
+        p = PARTNERS.get(a["partner_id"])
+        if not p:
+            continue
+        past = f' <span class="gg-tag n">{t("past")}</span>' if a["start"] + SLOT < now else ""
+        with st.container(key=f"ap_{a['id']}"):
+            st.html(f'<div class="gg-who">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]} <span>· {uni(p)}</span>{past}</div><b>{fmt_date(local(a["start"], HOME_TZ), L)}</b></div></div>{both_big(a["start"], p)}')
+            st.button(t("cancel"), key=f"cancel_{a['id']}", on_click=cancel, args=(a["id"],))
+
+
+def cancel(appt_id):
+    db.cancel_appointment(S.sid, appt_id)
+    S.pop("flash", None)
+
+
+def cards_page():
+    page_title("cards_title", "cards_sub")
+    country = st.pills(t("phrase_lang"), list(PHRASE_LANGS), format_func=lambda c: PHRASE_LANGS[c][L], key="phrase_country") or "jp"
+    st.html(f'<div class="gg-cards three">{"".join(talk_card(c, country) for c in CARDS)}</div>')
+
+
+def footer():
+    st.html(f'<div class="gg-foot">{t("footer_demo")}<br>© 2026 GongGang Global · {t("footer_name")}</div>')
+
+
+# ---------- 그리기 ----------
+css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
+current = "match" if S.page == "book" else S.page
+css += f".st-key-nav_{current} button p{{color:#1597DB!important;font-weight:800!important}}.st-key-nav_{current} button{{box-shadow:inset 0 -3px 0 -0px #29B6F6!important;border-radius:0!important}}"
+css += f":root{{--font:{FONTS[L]};--wb:{'keep-all' if L == 'ko' else 'normal'}}}"
+st.html(f"<style>{css}</style>")
+topbar()
+if S.page == "home":
+    hero()
+    main_grid()
+    strip()
+elif S.page == "match":
+    main_grid()
+elif S.page == "book":
+    booking_page()
+elif S.page == "appts":
+    appointments_page()
+else:
+    cards_page()
+footer()

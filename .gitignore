@@ -1,6 +1,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+*.db
 data/
-.DS_Store
 public/
+.DS_Store
