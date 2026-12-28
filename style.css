@@ -113,6 +113,8 @@ body:has(.st-key-langbox [aria-expanded="true"]) [data-testid="stSelectboxVirtua
 .stApp [data-testid="stTextInputRootElement"] input{background:#fff}
 
 .gg-who+.gg-both{margin-top:14px}
+.gg-priv{font-size:11.5px;line-height:1.6;color:#56657B;word-break:var(--wb)}.stApp .gg-priv p{font-size:11px;line-height:1.6;margin:0}.stApp .gg-priv h3{font-size:12.5px;font-weight:700;margin-bottom:4px}
+.st-key-savebox{justify-content:center;flex-wrap:wrap}
 @media(max-width:900px){
 .gg-hero{grid-template-columns:minmax(0,1fr)}.gg-art{max-width:560px}
 .st-key-maingrid [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"]),.st-key-strip [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"]){flex-direction:column}

@@ -35,12 +35,12 @@ DEFAULTS = {
 
 
 @st.cache_resource
-def setup():
+def setup(schema):
     db.init()
     return True
 
 
-setup()
+setup(db.SCHEMA)
 PARTNERS = {p["id"]: p for p in db.partners()}
 
 
@@ -123,7 +123,7 @@ FONTS = {
     "zh-Hant": "'PingFang TC','Noto Sans TC','Microsoft JhengHei',system-ui,sans-serif",
     "en": "system-ui,'Segoe UI','Noto Sans','Noto Sans Thai',sans-serif",
 }
-PHRASE_FONT = {"jp": "ja", "tw": "zh-Hant", "kr": "ko", "vn": "en", "th": "en"}
+PHRASE_FONT = {"jp": "ja", "cn": "zh", "tw": "zh-Hant", "kr": "ko", "vn": "en", "th": "en"}
 
 
 def local(dt, tz):
@@ -248,10 +248,119 @@ def verify_box():
             st.error(t(S.v_msg))
 
 
+# ---------- 프로필 저장과 PIN 로그인 ----------
+def profile_data():
+    p = profile()
+    return {**p, "start": f"{p['start']:%H:%M}", "end": f"{p['end']:%H:%M}", "school": S.p_school.strip(), "verified": S.verified}
+
+
+def valid_pin(pin):
+    return bool(re.fullmatch(r"[0-9]{6}", pin))
+
+
+def sign_up():
+    nick, pin, pin2 = S.get("a_nick", "").strip(), S.get("a_pin", ""), S.get("a_pin2", "")
+    S.a_pin = S.a_pin2 = ""
+    S.acct_msg = None
+    errs = profile_errors()
+    if errs:
+        S.acct_msg = errs[0]
+    elif not re.fullmatch(r"\w{2,20}", nick):
+        S.acct_msg = "nick_bad"
+    elif not valid_pin(pin):
+        S.acct_msg = "pin_bad"
+    elif pin != pin2:
+        S.acct_msg = "pin_diff"
+    elif not S.get("a_ok"):
+        S.acct_msg = "consent_need"
+    else:
+        sid = db.create_profile(nick, pin, S.sid, profile_data())
+        if sid:
+            S.sid, S.nick, S.acct_done = sid, nick, "saved"
+        else:
+            S.acct_msg = "nick_taken"
+
+
+def sign_in():
+    nick, pin = S.get("l_nick", "").strip(), S.get("l_pin", "")
+    S.l_pin, S.login_msg = "", None
+    result, found = db.login(nick, pin) if nick and valid_pin(pin) else ("wrong", None)
+    if result != "ok":
+        S.login_msg = f"login_{result}"
+        return
+    d = found["data"]
+    S.sid, S.nick, S.acct_done = found["sid"], nick, None
+    S.p_school, S.p_interests, S.p_days, S.p_level = d["school"], d["interests"], d["days"], d["level"]
+    S.p_start, S.p_end = time.fromisoformat(d["start"]), time.fromisoformat(d["end"])
+    # 시연 모드에서 확인한 기록은 실제 메일 인증으로 치지 않는다.
+    S.verified = d["verified"] if d["verified"] == "mail" or not smtp_config() else False
+    find()
+
+
+def save_changes():
+    errs = profile_errors()
+    S.acct_msg, S.acct_done = (errs[0], None) if errs else (None, "saved")
+    if not errs and not db.update_profile(S.nick, profile_data()):
+        sign_out()
+
+
+def sign_out():
+    lang = S.lang
+    S.clear()
+    S.lang = lang
+    st.query_params.clear()
+    st.query_params["lang"] = lang
+
+
+def remove_account():
+    db.delete_profile(S.nick)
+    sign_out()
+
+
+def login_box():
+    if S.get("nick"):
+        st.html(f'<span class="gg-ok">{t("logged_in", name=esc(S.nick))}</span>')
+        return
+    with st.popover(t("login"), icon=":material/lock_open:"):
+        st.text_input(t("nick"), key="l_nick", max_chars=20)
+        st.text_input(t("pin"), key="l_pin", type="password", max_chars=6)
+        st.button(t("login_btn"), key="do_login", type="primary", on_click=sign_in)
+        if S.get("login_msg"):
+            st.error(t(S.login_msg))
+
+
+def save_box():
+    with st.container(key="savebox", horizontal=True):
+        if S.get("nick"):
+            st.button(t("save_changes"), key="do_update", icon=":material/save:", on_click=save_changes)
+            st.button(t("logout"), key="do_logout", on_click=sign_out)
+            with st.popover(t("delete")):
+                st.caption(t("delete_note"))
+                st.button(t("delete_btn"), key="do_delete", on_click=remove_account)
+        else:
+            with st.popover(t("save_profile"), icon=":material/save:"):
+                st.caption(t("save_note"))
+                st.text_input(t("nick"), key="a_nick", max_chars=20, placeholder=t("nick_ph"))
+                st.text_input(t("pin"), key="a_pin", type="password", max_chars=6)
+                st.text_input(t("pin_again"), key="a_pin2", type="password", max_chars=6)
+                st.checkbox(t("consent"), key="a_ok")
+                st.caption(t("consent_note", n=db.KEEP_DAYS))
+                st.button(t("save_btn"), key="do_signup", type="primary", on_click=sign_up)
+                if S.get("acct_msg"):
+                    st.error(t(S.acct_msg))
+    if S.get("nick"):
+        if S.get("acct_msg"):
+            st.error(t(S.acct_msg))
+        elif S.get("acct_done"):
+            st.success(t("saved"))
+
+
 def profile_card():
     with st.container(key="profile_card"):
         st.html(f'<div class="gg-head"><div class="gg-box">{art.icon("user")}</div><div><h2>{t("profile_title")}</h2><p>{t("profile_sub")}</p></div></div>')
-        verify_box()
+        with st.container(key="acctbox", horizontal=True, vertical_alignment="center"):
+            login_box()
+            verify_box()
         st.text_input(t("school"), key="p_school", placeholder=t("school_ph"), max_chars=60)
         st.pills(t("interests"), list(INTERESTS), format_func=lambda k: INTERESTS[k][L], selection_mode="multi", key="p_interests")
         st.pills(t("days"), list(range(7)), format_func=lambda d: WEEKDAYS[L][d], selection_mode="multi", key="p_days")
@@ -265,6 +374,7 @@ def profile_card():
         st.button(t("find"), key="find", type="primary", icon=":material/auto_awesome:", width="stretch", on_click=find)
         for e in S.get("errors", []):
             st.error(t(e))
+        save_box()
         st.html(f'<p class="gg-note">{t("privacy")}</p>')
 
 
@@ -330,7 +440,7 @@ def confirm(pid):
     slot = S.slot if "slot" in S else S.booking["slots"][0]
     if slot <= datetime.now(timezone.utc):
         S.flash = "expired"
-    elif db.add_appointment(S.sid, pid, slot):
+    elif db.add_appointment(S.sid, pid, slot, S.get("mode") or "chat"):
         S.page, S.flash = "appts", "booked"
     else:
         S.flash = "conflict"
@@ -351,6 +461,9 @@ def booking_page():
                 format_func=lambda s: f"{fmt_date(local(s, HOME_TZ), L)} {clock(s, HOME_TZ)}",
             )
             place.html(f'<div class="gg-date">{fmt_date(local(slot, HOME_TZ), L)}</div>{both_big(slot, p)}')
+            mode = st.radio(t("mode"), db.MODES, key="mode", format_func=lambda m: t(f"mode_{m}"), horizontal=True)
+            if mode == "video":
+                st.info(t("wifi"), icon=":material/wifi:")
             st.button(t("confirm_btn"), key="confirm", type="primary", icon=":material/check_circle:", width="stretch", on_click=confirm, args=(p["id"],))
             if S.get("flash") in ("conflict", "expired"):
                 st.error(t(S.flash))
@@ -375,7 +488,9 @@ def appointments_page():
             continue
         past = f' <span class="gg-tag n">{t("past")}</span>' if a["start"] + SLOT < now else ""
         with st.container(key=f"ap_{a['id']}"):
-            st.html(f'<div class="gg-who">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]} <span>· {uni(p)}</span>{past}</div><b>{fmt_date(local(a["start"], HOME_TZ), L)}</b></div></div>{both_big(a["start"], p)}')
+            st.html(f'<div class="gg-who">{art.avatar(p["avatar"])}<div><div class="gg-name">{p["name"]} <span>· {uni(p)}</span>{past}</div><b>{fmt_date(local(a["start"], HOME_TZ), L)}</b> <span class="gg-tag">{t("tag_video") if a["mode"] == "video" else t("tag_chat")}</span></div></div>{both_big(a["start"], p)}')
+            if a["mode"] == "video":
+                st.caption(f':material/wifi: {t("wifi")}')
             st.button(t("cancel"), key=f"cancel_{a['id']}", on_click=cancel, args=(a["id"],))
 
 
@@ -388,6 +503,11 @@ def cards_page():
     page_title("cards_title", "cards_sub")
     country = st.pills(t("phrase_lang"), list(PHRASE_LANGS), format_func=lambda c: PHRASE_LANGS[c][L], key="phrase_country") or "jp"
     st.html(f'<div class="gg-cards three">{"".join(talk_card(c, country) for c in CARDS)}</div>')
+
+
+def privacy_notice():
+    lines = "".join(f"<p>{t(k, n=db.KEEP_DAYS)}</p>" for k in ("priv_items", "priv_use", "priv_keep", "priv_where", "priv_rights", "priv_law"))
+    st.html(f'<section class="gg-priv"><h3>{t("priv_title")}</h3>{lines}</section>')
 
 
 def footer():
@@ -409,6 +529,7 @@ if S.page == "home":
     hero()
     main_grid()
     strip()
+    privacy_notice()
 elif S.page == "match":
     main_grid()
 elif S.page == "book":

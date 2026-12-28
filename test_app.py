@@ -109,6 +109,24 @@ class Storage(unittest.TestCase):
                 db.DB_PATH = old
 
 
+    def test_profiles(self):
+        old = db.DB_PATH
+        with tempfile.TemporaryDirectory() as d:
+            db.DB_PATH = Path(d) / "t.db"
+            try:
+                db.init()
+                self.assertEqual(db.create_profile("Mina", "123456", "s1", {"x": 1}, now=1000), "s1")
+                self.assertIsNone(db.create_profile("mina", "999999", "s2", {}, now=1000))
+                self.assertNotEqual(db.create_profile("jun", "123456", "s1", {}, now=1000), "s1")  # 약속 목록을 공유하지 않는다
+                self.assertNotIn(b"123456", db.DB_PATH.read_bytes())
+                self.assertEqual([db.login("mina", "000000", now=1001)[0] for _ in range(5)], ["wrong"] * 4 + ["locked"])
+                self.assertEqual(db.login("mina", "123456", now=1100)[0], "locked")
+                self.assertEqual(db.login("MINA", "123456", now=1001 + db.LOCK_SECONDS), ("ok", {"sid": "s1", "data": {"x": 1}}))
+                self.assertEqual(db.login("jun", "123456", now=1000 + 181 * 86400)[0], "wrong")  # 오래 쓰지 않아 삭제됨
+            finally:
+                db.DB_PATH = old
+
+
 class Mail(unittest.TestCase):
     def test_school_addresses(self):
         for ok in ("a@snu.ac.kr", "a@mail.example.edu", "a@example.edu.vn", "a.b@example.ac.jp"):
@@ -216,6 +234,45 @@ class Screens(unittest.TestCase):
             self.click("do_verify")
             self.assertEqual(self.app.session_state["v_msg"], "verify_fail")
             self.assertNotIn("v_ticket", self.app.session_state)
+
+    def test_pin_profile(self):
+        def sign_up(nick, pin, pin2=None, ok=True):
+            self.app.text_input(key="a_nick").set_value(nick)
+            self.app.text_input(key="a_pin").set_value(pin)
+            self.app.text_input(key="a_pin2").set_value(pin2 or pin)
+            self.app.checkbox(key="a_ok").set_value(ok)
+            self.click("do_signup")
+
+        S = self.app.session_state
+        S["p_interests"] = ["game"]
+        self.app.run()
+        for args, msg in ((("a", "123456"), "nick_bad"), (("mina", "1234"), "pin_bad"), (("mina", "123456", "654321"), "pin_diff"), (("mina", "123456", None, False), "consent_need")):
+            sign_up(*args)
+            self.assertEqual(S["acct_msg"], msg)
+        sign_up("Mina", "123456")
+        self.assertEqual(S["nick"], "Mina")
+        sid = S["sid"]
+        self.click("do_logout")
+        self.assertNotIn("nick", S)
+        self.assertNotEqual(S["sid"], sid)
+        self.assertEqual(S["p_interests"], ["kpop", "data"])
+        sign_up("mina", "111111")
+        self.assertEqual(S["acct_msg"], "nick_taken")
+        for pin, msg in (("000000", "login_wrong"), ("123456", None)):
+            self.app.text_input(key="l_nick").set_value("mina")
+            self.app.text_input(key="l_pin").set_value(pin)
+            self.click("do_login")
+            self.assertEqual(S["login_msg"], msg)
+        self.assertEqual((S["sid"], S["p_interests"], S["p_start"]), (sid, ["game"], time(14)))
+        self.click("do_delete")
+        self.assertEqual(db.login("mina", "123456")[0], "wrong")
+
+    def test_video_choice(self):
+        self.click("book_yuki")
+        self.app.radio(key="mode").set_value("video").run()
+        self.assertEqual([i.value for i in self.app.info], [i18n.TEXT["wifi"]["ko"]])
+        self.click("confirm")
+        self.assertEqual(db.appointments(self.app.session_state["sid"])[0]["mode"], "video")
 
     def test_bad_input(self):
         self.app.session_state["p_end"] = time(13)
