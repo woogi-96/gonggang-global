@@ -28,6 +28,15 @@ python3 -m venv .venv
 
 Open http://localhost:8501/?lang=en for English. Click **Fill with demo profile** to follow the demo.
 
+### Web version
+
+`web/index.html` runs the same `app.py` inside the visitor's browser with [stlite](https://github.com/whitphx/stlite), so it needs no server. `vercel.json` publishes it as a static site. The app source is downloaded by the browser, so visitors can read it. To try it locally:
+
+```bash
+sh web/build.sh
+python3 -m http.server 8600 --directory public
+```
+
 Tests:
 
 ```bash
@@ -51,11 +60,13 @@ Tests:
 | `gonggang/matching.py` | Partner filter and scoring |
 | `gonggang/db.py` | SQLite storage and booking |
 | `gonggang/cards.py` | Pre-written conversation cards |
+| `web/`, `vercel.json` | Browser-only web version |
 | `gonggang/seed.py`, `catalog.py` | Fictional students, universities and options |
 
 ## Privacy and limits
 
-- Each visitor gets a separate data file, identified by the `space` value in the URL. Anyone with that URL can open the same data. Files older than 7 days are deleted when a new visitor arrives.
+- Web version: what you enter stays in your own browser and is not sent to a server.
+- Version run with `streamlit run`: each visitor gets a separate data file, identified by the `space` value in the URL. Anyone with that URL can open the same data. Files older than 7 days are deleted when a new visitor arrives.
 - University email verification is a mock. No email is sent and no address is collected.
 - Because data is separate per visitor, real visitors are not matched with each other in this demo. A real service would need student verification, accounts, and reporting and blocking tools.
 
